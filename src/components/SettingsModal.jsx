@@ -31,7 +31,7 @@ import {
   saveFirebaseConfig, 
   resetFirebase 
 } from '../services/firebase';
-import { downloadSchoolBackup, restoreSchoolBackup } from '../services/schoolBackup';
+import { downloadSchoolBackup, restoreSchoolBackup, subscribeToBackupStatus } from '../services/schoolBackup';
 
 /** Convierte una fecha ISO al formato de un control datetime-local.
  * @param {string|Date} value Fecha de origen.
@@ -84,8 +84,6 @@ export default function SettingsModal({
   organization,
   onSaveOrganization,
   onSaveEvent, 
-  currentDoor, 
-  onDoorChange, 
   onResetData,
   managedCloud = true
 }) {
@@ -95,13 +93,12 @@ export default function SettingsModal({
   const [eventStatus, setEventStatus] = useState(event?.status || 'open');
   const [startsAt, setStartsAt] = useState(toLocalDateTime(event?.startsAt));
   const [endsAt, setEndsAt] = useState(toLocalDateTime(event?.endsAt));
-  const [doorName, setDoorName] = useState(currentDoor);
-  const [doorsListStr, setDoorsListStr] = useState((event?.doors || []).join(', '));
   const [schoolName, setSchoolName] = useState(organization?.name || '');
   const [logoUrl, setLogoUrl] = useState(organization?.logoUrl || '');
   const [primaryColor, setPrimaryColor] = useState(organization?.primaryColor || '#0284c7');
   const [isSavingBrand, setIsSavingBrand] = useState(false);
   const [brandError, setBrandError] = useState('');
+  const [brandMessage, setBrandMessage] = useState('');
 
   // Firebase Config State
   const [firebaseJson, setFirebaseJson] = useState('');
@@ -112,6 +109,12 @@ export default function SettingsModal({
   const [isRestoringBackup, setIsRestoringBackup] = useState(false);
   const [backupMessage, setBackupMessage] = useState('');
   const [backupKey, setBackupKey] = useState('');
+  const [automaticBackup, setAutomaticBackup] = useState(null);
+
+  useEffect(() => {
+    if (!isOpen || !organization?.id) return undefined;
+    return subscribeToBackupStatus(organization.id, setAutomaticBackup);
+  }, [isOpen, organization?.id]);
 
   useEffect(() => {
     if (isOpen) {
@@ -121,12 +124,11 @@ export default function SettingsModal({
       setEventStatus(event?.status || 'open');
       setStartsAt(toLocalDateTime(event?.startsAt));
       setEndsAt(toLocalDateTime(event?.endsAt));
-      setDoorName(currentDoor);
-      setDoorsListStr((event?.doors || []).join(', '));
       setSchoolName(organization?.name || '');
       setLogoUrl(organization?.logoUrl || '');
       setPrimaryColor(organization?.primaryColor || '#0284c7');
       setBrandError('');
+      setBrandMessage('');
 
       const existingConfig = getSavedFirebaseConfig();
       if (existingConfig) {
@@ -137,7 +139,7 @@ export default function SettingsModal({
         setFbStatus('LOCAL_ONLY');
       }
     }
-  }, [isOpen, event, currentDoor, organization]);
+  }, [isOpen, event?.id, organization?.id]);
 
   if (!isOpen) return null;
 
@@ -147,11 +149,6 @@ export default function SettingsModal({
    */
   const handleSaveGeneral = async (e) => {
     e.preventDefault();
-    const updatedDoors = doorsListStr
-      .split(',')
-      .map((d) => d.trim())
-      .filter(Boolean);
-
     const updatedEvent = {
       ...event,
       name: eventName.trim() || 'Acto Cultural',
@@ -160,7 +157,7 @@ export default function SettingsModal({
       status: eventStatus,
       startsAt: startsAt ? new Date(startsAt).toISOString() : '',
       endsAt: endsAt ? new Date(endsAt).toISOString() : '',
-      doors: updatedDoors.length > 0 ? updatedDoors : ['Acceso Principal']
+      doors: event.doors
     };
     if (startsAt && endsAt && new Date(endsAt) <= new Date(startsAt)) {
       alert('El cierre automático debe ser posterior a la apertura.');
@@ -170,7 +167,6 @@ export default function SettingsModal({
     setIsSavingGeneral(true);
     try {
       await onSaveEvent(updatedEvent);
-      onDoorChange(updatedDoors.includes(doorName) ? doorName : updatedDoors[0] || 'Acceso Principal');
       alert("¡Configuración general guardada exitosamente!");
     } catch (error) {
       alert(`No fue posible guardar el evento: ${error.message}`);
@@ -213,6 +209,7 @@ export default function SettingsModal({
     const file = changeEvent.target.files?.[0];
     if (!file) return;
     setBrandError('');
+    setBrandMessage('');
     try {
       setLogoUrl(await optimizeLogo(file));
     } catch (error) {
@@ -232,6 +229,7 @@ export default function SettingsModal({
     setIsSavingBrand(true);
     try {
       await onSaveOrganization({ name: schoolName, logoUrl, primaryColor });
+      setBrandMessage('Identidad de la escuela guardada.');
     } catch (error) {
       setBrandError(error.message || 'No fue posible guardar la identidad de la escuela.');
     } finally {
@@ -351,6 +349,7 @@ export default function SettingsModal({
                 </label>
                 <p className="text-[11px] leading-relaxed text-slate-500">Recomendado: imagen PNG o SVG cuadrada, con fondo transparente. La aplicación la optimiza automáticamente.</p>
                 {brandError && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 font-semibold text-rose-700">{brandError}</p>}
+                {brandMessage && <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 font-semibold text-emerald-700">{brandMessage}</p>}
                 <button disabled={isSavingBrand} className="flex items-center gap-1.5 rounded-xl px-4 py-2.5 font-extrabold text-white shadow-sm disabled:opacity-60" style={{ backgroundColor: primaryColor }}><Save className="h-3.5 w-3.5" /> {isSavingBrand ? 'Guardando…' : 'Guardar identidad'}</button>
               </div>
             </div>
@@ -400,18 +399,7 @@ export default function SettingsModal({
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3"><div><label className="mb-1 block font-bold text-slate-700">Estado:</label><select value={eventStatus} onChange={(e) => setEventStatus(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white p-2.5 font-semibold text-slate-800"><option value="draft">Borrador</option><option value="open">Abierto</option><option value="paused">Pausado</option><option value="closed">Cerrado</option></select></div><div><label className="mb-1 block font-bold text-slate-700">Apertura automática:</label><input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white p-2.5 font-semibold text-slate-800"/></div><div><label className="mb-1 block font-bold text-slate-700">Cierre automático:</label><input type="datetime-local" value={endsAt} min={startsAt} onChange={(e) => setEndsAt(e.target.value)} className="w-full rounded-xl border border-slate-200 bg-white p-2.5 font-semibold text-slate-800"/></div></div>
 
-            <div>
-              <label className="font-bold text-slate-700 block mb-1">
-                Puntos de Acceso / Puertas habilitadas (separadas por comas):
-              </label>
-              <input
-                type="text"
-                value={doorsListStr}
-                onChange={(e) => setDoorsListStr(e.target.value)}
-                placeholder="Acceso Principal, Acceso Básica, Acceso Prebásica..."
-                className="w-full p-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-500 font-semibold text-slate-800"
-              />
-            </div>
+            <p className="text-slate-600">Administra las puertas en la pestaña <strong>Entradas y accesos</strong>.</p>
 
             <div className="pt-1 flex justify-end">
               <button
@@ -508,6 +496,7 @@ export default function SettingsModal({
               <span className="rounded-xl bg-emerald-100 p-2 text-emerald-700"><DatabaseBackup className="h-5 w-5" /></span>
               <div className="flex-1">
                 <h3 className="text-sm font-extrabold text-emerald-950">Respaldo de la escuela</h3>
+                <p className="mt-2 rounded-lg bg-white p-2 text-[11px] font-bold text-emerald-900">Respaldo diario automático: {automaticBackup?.status === 'success' ? `verificado el ${automaticBackup.at?.toDate?.().toLocaleString('es-CL') || 'día indicado'} · ${automaticBackup.documentCount} documentos` : automaticBackup?.status === 'failed' ? 'falló la última ejecución; revisa los registros de Vercel' : 'aún sin ejecución registrada'}</p>
                 <p className="mt-1 text-[11px] leading-relaxed text-emerald-800">Descarga un archivo JSON con la configuración institucional, miembros, eventos, alumnos, familias, cupos y bitácoras. Los respaldos nuevos se firman con HMAC-SHA-256.</p>
                 <label className="mt-3 block max-w-sm text-[11px] font-bold text-emerald-950">
                   Clave privada del respaldo

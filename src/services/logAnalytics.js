@@ -60,11 +60,12 @@ export function analyticsMutationsForLog(log, logId = log?.id) {
     : Math.max(0, Math.min(count - newAdmissions, Number(log?.reentries ?? (count - newAdmissions)) || 0));
   const exits = movementType === 'EXIT' ? count : 0;
   const doorName = String(log?.doorName || 'Acceso Principal').trim() || 'Acceso Principal';
+  const doorKey = String(log?.doorId || doorName);
   const hour = hourBucket(log?.timestamp);
   const mutations = [{
-    id: `door-${hashText(doorName)}`,
+    id: `door-${hashText(doorKey)}`,
     kind: 'door',
-    key: doorName,
+    key: doorKey,
     label: doorName,
     people: newAdmissions,
     entries: newAdmissions,

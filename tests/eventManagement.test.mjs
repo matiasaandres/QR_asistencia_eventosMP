@@ -41,8 +41,7 @@ test('normaliza la configuración necesaria para administrar un evento', () => {
   assert.equal(event.defaultCapacity, 4);
   assert.equal(event.archived, false);
   assert.ok(event.doors.includes('Acceso Norte'));
-  assert.ok(event.doors.includes('Puerta 1'));
-  assert.ok(event.doors.includes('Puerta 2'));
+  assert.deepEqual(event.doors, ['Acceso Norte']);
 });
 
 test('copiar nómina reinicia asistencia sin perder identidad, curso ni cupos', () => {

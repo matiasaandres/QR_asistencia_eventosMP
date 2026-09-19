@@ -11,8 +11,6 @@ service cloud.firestore {
         && (
           request.auth.token.get('platformAdmin', false) == true
           || request.auth.token.get('role', '') == 'master_admin'
-          // Compatibilidad temporal hasta asignar Custom Claims a la cuenta maestra.
-          || request.auth.token.get('email', '') == 'matias.andres.mh@gmail.com'
         );
     }
 
@@ -99,7 +97,7 @@ service cloud.firestore {
         function validMember(data) {
           return data.keys().hasOnly([
               'userId', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt',
-              'invitationCode'
+              'invitationCode', 'lastRoleAuditId'
             ])
             && data.userId == userId
             && data.email is string
@@ -132,10 +130,33 @@ service cloud.firestore {
           && validMember(request.resource.data)
           && (userId != request.auth.uid || (request.resource.data.role == 'admin' && request.resource.data.status == 'active'))
           && (userId != get(/databases/$(database)/documents/organizations/$(organizationId)).data.ownerUid
-            || (request.resource.data.role == 'admin' && request.resource.data.status == 'active'));
+            || (request.resource.data.role == 'admin' && request.resource.data.status == 'active'))
+          && (request.resource.data.role == resource.data.role || (
+            request.resource.data.lastRoleAuditId is string
+            && getAfter(/databases/$(database)/documents/organizations/$(organizationId)/adminAudit/$(request.resource.data.lastRoleAuditId)).data.action == 'MEMBER_ROLE_CHANGED'
+            && getAfter(/databases/$(database)/documents/organizations/$(organizationId)/adminAudit/$(request.resource.data.lastRoleAuditId)).data.targetUid == userId
+            && getAfter(/databases/$(database)/documents/organizations/$(organizationId)/adminAudit/$(request.resource.data.lastRoleAuditId)).data.before == resource.data.role
+            && getAfter(/databases/$(database)/documents/organizations/$(organizationId)/adminAudit/$(request.resource.data.lastRoleAuditId)).data.after == request.resource.data.role
+          ));
         allow delete: if (platformAdmin() || isAdmin())
           && userId != request.auth.uid
           && userId != get(/databases/$(database)/documents/organizations/$(organizationId)).data.ownerUid;
+      }
+
+      match /adminAudit/{auditId} {
+        allow read: if isAdmin();
+        allow create: if isAdmin()
+          && request.resource.data.keys().hasOnly(['action', 'targetUid', 'actorUid', 'before', 'after', 'at'])
+          && request.resource.data.action in ['MEMBER_ROLE_CHANGED', 'MEMBER_REACTIVATED', 'MEMBER_DISABLED', 'MEMBER_REMOVED']
+          && request.resource.data.actorUid == request.auth.uid
+          && request.resource.data.targetUid is string
+          && request.resource.data.at is string;
+        allow update, delete: if false;
+      }
+
+      match /backupStatus/{statusId} {
+        allow read: if isAdmin();
+        allow write: if false;
       }
 
       match /studentDirectory/{studentId} {
@@ -162,7 +183,7 @@ service cloud.firestore {
       match /venues/{venueId} {
         function validVenue(data) {
           return data.keys().hasOnly([
-              'id', 'name', 'description', 'templateKey', 'stage', 'floors', 'seatCount', 'createdAt', 'updatedAt'
+              'id', 'name', 'description', 'templateKey', 'spaceType', 'dimensions', 'stage', 'floors', 'seatCount', 'createdAt', 'updatedAt'
             ])
             && data.id == venueId
             && data.name is string
@@ -176,6 +197,17 @@ service cloud.firestore {
             && data.stage.label is string
             && data.stage.label.size() <= 60
             && data.stage.position in ['top', 'bottom', 'left', 'right', 'none']
+            && (!('spaceType' in data) || data.spaceType in ['multicancha', 'casino', 'comedor', 'gimnasio', 'patio'])
+            && (!('dimensions' in data) || (
+              data.dimensions is map
+              && data.dimensions.keys().hasOnly(['widthMeters', 'lengthMeters'])
+              && data.dimensions.widthMeters is number
+              && data.dimensions.lengthMeters is number
+              && data.dimensions.widthMeters >= 5
+              && data.dimensions.widthMeters <= 150
+              && data.dimensions.lengthMeters >= 5
+              && data.dimensions.lengthMeters <= 150
+            ))
             && data.floors is list
             && data.floors.size() >= 1
             && data.floors.size() <= 10
@@ -186,13 +218,13 @@ service cloud.firestore {
 
         allow read: if isMember();
         allow create, update: if isAdmin() && validVenue(request.resource.data);
-        allow delete: if false;
+        allow delete: if isAdmin();
       }
 
       match /events/{eventId} {
         function validEvent(data) {
           return data.keys().hasOnly([
-              'id', 'name', 'institution', 'date', 'defaultCapacity', 'doors',
+              'id', 'name', 'institution', 'date', 'defaultCapacity', 'doors', 'accessRegistry',
               'status', 'startsAt', 'endsAt', 'startsAtTimestamp', 'endsAtTimestamp',
               'archived', 'studentsInitialized', 'initializedAt', 'createdAt', 'updatedAt',
               'maintenanceState', 'maintenanceOperation', 'maintenanceStartedAt', 'maintenanceCompletedAt'
@@ -209,6 +241,7 @@ service cloud.firestore {
             && data.doors is list
             && data.doors.size() >= 1
             && data.doors.size() <= 20
+            && (!('accessRegistry' in data) || (data.accessRegistry is list && data.accessRegistry.size() == data.doors.size()))
             && data.status in ['draft', 'open', 'paused', 'closed']
             && data.startsAt is string
             && data.endsAt is string
@@ -240,13 +273,25 @@ service cloud.firestore {
         allow read: if isMember();
         allow create: if isAdmin() && validEvent(request.resource.data);
         allow update: if isAdmin()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'name', 'institution', 'date', 'defaultCapacity', 'doors', 'archived',
-              'status', 'startsAt', 'endsAt', 'startsAtTimestamp', 'endsAtTimestamp',
-              'studentsInitialized', 'initializedAt', 'createdAt', 'updatedAt',
-              'maintenanceState', 'maintenanceOperation', 'maintenanceStartedAt', 'maintenanceCompletedAt'
-            ])
-          && validEvent(request.resource.data);
+          && (
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['archived', 'updatedAt'])
+              && request.resource.data.archived is bool
+              && request.resource.data.updatedAt is string)
+            ||
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['doors', 'accessRegistry', 'updatedAt'])
+              && request.resource.data.doors is list
+              && request.resource.data.doors.size() >= 1
+              && request.resource.data.doors.size() <= 20
+              && request.resource.data.updatedAt is string)
+            ||
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'name', 'institution', 'date', 'defaultCapacity', 'doors', 'accessRegistry', 'archived',
+                'status', 'startsAt', 'endsAt', 'startsAtTimestamp', 'endsAtTimestamp',
+                'studentsInitialized', 'initializedAt', 'createdAt', 'updatedAt',
+                'maintenanceState', 'maintenanceOperation', 'maintenanceStartedAt', 'maintenanceCompletedAt'
+              ])
+              && validEvent(request.resource.data))
+          );
         allow delete: if false;
 
         match /seatPlans/{seatPlanId} {
@@ -478,7 +523,7 @@ service cloud.firestore {
             return request.resource.data.keys().hasOnly([
                 'studentId', 'familyId', 'studentName', 'course', 'count', 'movementType',
                 'newAdmissions', 'reentries', 'accumulated', 'insideAfter', 'maxCapacity',
-                'doorName', 'timestamp', 'formattedTime', 'formattedDate', 'operatorUid',
+                'doorName', 'doorId', 'timestamp', 'formattedTime', 'formattedDate', 'operatorUid',
                 'operatorEmail', 'isExtra', 'guestName', 'relationship'
               ])
               && request.resource.data.studentId is string
@@ -499,6 +544,7 @@ service cloud.firestore {
               && request.resource.data.doorName is string
               && request.resource.data.doorName.size() >= 1
               && request.resource.data.doorName.size() <= 120
+              && (!('doorId' in request.resource.data) || request.resource.data.doorId is string)
               && request.resource.data.operatorUid == request.auth.uid
               && request.resource.data.operatorEmail == request.auth.token.email
               && (request.resource.data.movementType != 'EXIT' || request.resource.data.newAdmissions == 0)

@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test tests/*.test.mjs",
-    "test:rules": "npx --yes firebase-tools@15.30.0 emulators:exec --only firestore --project demo-mundopalabra-rules \"node --test tests/firestoreRules.integration.test.mjs\"",
+    "test:rules": "npx --yes firebase-tools@15.30.0 emulators:exec --only firestore --project demo-mundopalabra-rules \"node --test tests/firestoreRules.integration.test.mjs functions/tests/restoreEmulator.test.mjs functions/tests/guardianEmulator.test.mjs\"",
     "audit": "node --test tests/*.test.mjs && vite build",
     "audit:full": "npm run test && npm run test:rules && npm run build",
     "generate:import-template": "node scripts/generate-bulk-import-template.mjs",
@@ -16,9 +16,13 @@
     "migrate:mundopalabra": "node scripts/migrate-legacy-mundopalabra.mjs"
   },
   "dependencies": {
+    "@vercel/blob": "^2.8.0",
+    "@vercel/oidc": "^3.8.8",
     "canvas-confetti": "^1.9.4",
     "exceljs": "^4.4.0",
     "firebase": "^11.4.0",
+    "firebase-admin": "^13.6.0",
+    "google-auth-library": "^11.1.0",
     "html5-qrcode": "^2.3.8",
     "jspdf": "^4.2.1",
     "jszip": "^3.10.1",

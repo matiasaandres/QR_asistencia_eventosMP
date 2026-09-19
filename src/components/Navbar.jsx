@@ -121,7 +121,7 @@ export default function Navbar({
                     ? 'Sin conexión: copia de solo lectura. Los movimientos requieren conexión con Firebase.'
                     : syncMode === 'error'
                       ? 'Error de sincronización: revisa Firebase'
-                      : 'Modo local (Haz clic para configurar Firebase)'
+                      : 'Esperando sincronización con Firebase'
               }
             >
               {syncMode === 'cloud' ? (
@@ -137,7 +137,7 @@ export default function Navbar({
               ) : (
                 <>
                   <HardDrive className="w-3.5 h-3.5 text-amber-600" />
-                  <span className="hidden md:inline">{syncMode === 'offline' ? 'Sin conexión' : 'Local'}</span>
+                  <span className="hidden md:inline">{syncMode === 'offline' ? 'Sin conexión' : 'Sincronizando'}</span>
                 </>
               )}
             </button>}
@@ -190,8 +190,20 @@ export default function Navbar({
         </div>
       </div>
 
+      <nav aria-label="Navegación móvil" className="border-t border-slate-200 bg-slate-50 px-2 py-2 sm:hidden">
+        <div className="flex gap-2">
+          {[["scan", "Escanear", QrCode], ["search", "Buscar", Search], ["dashboard", "Panel", BarChart3]]
+            .filter(([key]) => key === 'dashboard' || permissions.canOperate)
+            .map(([key, label, Icon]) => <button key={key} type="button" onClick={() => setActiveTab(key)} className={`flex min-h-11 flex-1 items-center justify-center gap-1 rounded-lg px-2 text-xs font-bold ${activeTab === key ? 'bg-sky-600 text-white' : 'bg-white text-slate-700'}`}><Icon className="h-4 w-4" />{label}</button>)}
+          <details className="relative flex-1"><summary className="flex min-h-11 cursor-pointer list-none items-center justify-center rounded-lg bg-white px-2 text-xs font-bold text-slate-700">Más</summary><div className="absolute right-0 top-full z-50 mt-2 max-h-[60vh] w-60 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl">{[
+            ['operations', 'Operaciones'], ['history', 'Historial'],
+            ...(permissions.canManage ? [['access', 'Entradas y accesos'], ['families', 'Familias'], ['seating', 'Asientos'], ['students', 'Estudiantes y credenciales'], ['events', 'Eventos'], ['members', 'Usuarios']] : [])
+          ].map(([key, label]) => <button key={key} type="button" onClick={(click) => { setActiveTab(key); click.currentTarget.closest('details').open = false; }} className={`block min-h-11 w-full rounded-lg px-3 py-2 text-left text-sm font-semibold ${activeTab === key ? 'bg-sky-100 text-sky-900' : 'text-slate-700'}`}>{label}</button>)}</div></details>
+        </div>
+      </nav>
+
       {/* Main Tabs Navigation Bar */}
-      <nav className="bg-slate-50 border-t border-slate-200 px-2 sm:px-6">
+      <nav aria-label="Navegación principal" className="hidden border-t border-slate-200 bg-slate-50 px-2 sm:block sm:px-6">
         <div className="max-w-7xl mx-auto flex space-x-1 sm:space-x-4 overflow-x-auto py-2 scrollbar-none">
           {permissions.canOperate && <button
             onClick={() => setActiveTab('scan')}
@@ -230,6 +242,8 @@ export default function Navbar({
           </button>
 
           <button onClick={() => setActiveTab('operations')} className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition-all ${activeTab === 'operations' ? 'bg-sky-600 text-white shadow-sm shadow-sky-600/30' : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'}`}><Activity className="h-4 w-4"/><span>Operaciones</span></button>
+
+          {permissions.canManage && <button onClick={() => setActiveTab('access')} className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition-all ${activeTab === 'access' ? 'bg-sky-600 text-white shadow-sm shadow-sky-600/30' : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'}`}><DoorClosed className="h-4 w-4"/><span>Entradas y accesos</span></button>}
 
           {permissions.canManage && <button onClick={() => setActiveTab('families')} className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition-all ${activeTab === 'families' ? 'bg-sky-600 text-white shadow-sm shadow-sky-600/30' : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'}`}><UsersRound className="h-4 w-4"/><span>Familias</span></button>}
 

@@ -5,7 +5,7 @@
 
 import { deleteApp, initializeApp } from 'firebase/app';
 import { createUserWithEmailAndPassword, deleteUser, getAuth, signInWithEmailAndPassword, signOut } from 'firebase/auth';
-import { arrayRemove, arrayUnion, collection, deleteField, doc, getDoc, getDocs, onSnapshot, query, setDoc, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { arrayRemove, arrayUnion, collection, deleteField, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, setDoc, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { getSavedFirebaseConfig, initFirebase } from './firebase.js';
 import { createOrganizationId, isPlatformAdmin, normalizeOrganization } from './organizationPolicy.js';
 import { createEventId, normalizeEvent } from './eventPolicy.js';
@@ -576,7 +576,49 @@ export async function updateOrganizationMemberStatus({ organizationId, userId, s
     memberUids: status === 'active' ? arrayUnion(userId) : arrayRemove(userId),
     updatedAt: now
   });
+  batch.set(doc(collection(organizationRef, 'adminAudit')), {
+    action: status === 'active' ? 'MEMBER_REACTIVATED' : 'MEMBER_DISABLED',
+    targetUid: userId,
+    actorUid: currentUserId,
+    at: now
+  });
   await batch.commit();
+}
+
+/** Cambia el rol de un miembro y deja constancia inmutable. */
+export async function updateOrganizationMemberRole({ organizationId, userId, role }) {
+  if (!['admin', 'operator', 'viewer'].includes(role)) throw new Error('Rol de usuario no válido.');
+  const { app, db } = initFirebase();
+  if (!app || !db) throw new Error('No fue posible conectar con la escuela.');
+  const actorUid = getAuth(app).currentUser?.uid;
+  if (!actorUid || actorUid === userId) throw new Error('No puedes cambiar tu propio rol.');
+  const organizationRef = doc(db, 'organizations', organizationId);
+  const [organizationSnapshot, memberSnapshot] = await Promise.all([
+    getDoc(organizationRef), getDoc(doc(organizationRef, 'members', userId))
+  ]);
+  if (!organizationSnapshot.exists() || !memberSnapshot.exists()) throw new Error('La escuela o el usuario ya no existe.');
+  if (organizationSnapshot.data().ownerUid === userId) throw new Error('No puedes cambiar el rol de la cuenta propietaria.');
+  const previousRole = memberSnapshot.data().role;
+  if (previousRole === role) return;
+  const at = new Date().toISOString();
+  const batch = writeBatch(db);
+  const auditRef = doc(collection(organizationRef, 'adminAudit'));
+  batch.update(memberSnapshot.ref, { role, lastRoleAuditId: auditRef.id, updatedAt: at });
+  batch.set(auditRef, {
+    action: 'MEMBER_ROLE_CHANGED', targetUid: userId, actorUid,
+    before: previousRole, after: role, at
+  });
+  await batch.commit();
+}
+
+/** Suscribe los cambios administrativos más recientes. */
+export function subscribeToAdminAudit(organizationId, onUpdate, onError) {
+  const { db } = initFirebase();
+  return onSnapshot(
+    query(collection(db, 'organizations', organizationId, 'adminAudit'), orderBy('at', 'desc'), limit(30)),
+    (snapshot) => onUpdate(snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))),
+    (error) => onError?.(error)
+  );
 }
 
 /** Elimina el acceso de un miembro de una organización.
@@ -599,6 +641,10 @@ export async function removeOrganizationMember({ organizationId, userId }) {
   batch.update(organizationRef, {
     memberUids: arrayRemove(userId),
     updatedAt: new Date().toISOString()
+  });
+  batch.set(doc(collection(organizationRef, 'adminAudit')), {
+    action: 'MEMBER_REMOVED', targetUid: userId, actorUid: currentUserId,
+    at: new Date().toISOString()
   });
   await batch.commit();
 }

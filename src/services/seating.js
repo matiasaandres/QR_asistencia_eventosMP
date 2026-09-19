@@ -3,7 +3,7 @@
  * Delega las reglas de normalización y asignación en seatingPolicy.js.
  */
 
-import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, onSnapshot, setDoc } from 'firebase/firestore';
 import { initFirebase } from './firebase.js';
 import { createEmptySeatPlan, normalizeSeatPlan, normalizeVenue } from './seatingPolicy.js';
 
@@ -74,6 +74,31 @@ export async function saveVenue(organizationId, venue) {
   const venues = readLocal(venueKey(organizationId), []);
   writeLocal(venueKey(organizationId), [...venues.filter((item) => item.id !== normalized.id), normalized]);
   return normalized;
+}
+
+/** Busca eventos cuyo plano todavía usa un recinto. La consulta remota evita borrar con datos de caché. */
+export async function findVenueUsage(organizationId, venueId, localEventIds = []) {
+  const { db, isConfigured } = initFirebase();
+  if (isConfigured && db) {
+    const events = await getDocsFromServer(collection(db, 'organizations', organizationId, 'events'));
+    const plans = await Promise.all(events.docs.map(async (eventDoc) => ({
+      event: eventDoc,
+      plan: await getDocFromServer(doc(db, 'organizations', organizationId, 'events', eventDoc.id, 'seatPlans', 'current'))
+    })));
+    return plans.filter(({ plan }) => plan.data()?.venueId === venueId)
+      .map(({ event }) => ({ id: event.id, name: event.data().name || event.id }));
+  }
+  return localEventIds.filter((eventId) => readLocal(planKey(organizationId, eventId), {})?.venueId === venueId)
+    .map((eventId) => ({ id: eventId, name: eventId }));
+}
+
+/** Elimina un recinto únicamente cuando ningún evento lo referencia. */
+export async function deleteVenue(organizationId, venueId, localEventIds = []) {
+  const usage = await findVenueUsage(organizationId, venueId, localEventIds);
+  if (usage.length) throw new Error(`El recinto sigue vinculado a: ${usage.map((item) => item.name).join(', ')}.`);
+  const { db, isConfigured } = initFirebase();
+  if (isConfigured && db) await deleteDoc(doc(db, 'organizations', organizationId, 'venues', venueId));
+  writeLocal(venueKey(organizationId), readLocal(venueKey(organizationId), []).filter((item) => item.id !== venueId));
 }
 
 /** Suscribe el plano de asientos de un evento.

@@ -25,6 +25,7 @@ import { getCapacityState } from '../services/checkinPolicy';
 import { getUniqueCapacityStudents } from '../services/familyPolicy';
 import PendingFamilies from './PendingFamilies.jsx';
 import OrganizationLogo from './OrganizationLogo.jsx';
+import { mergeAccessMetrics } from '../services/accessRegistry.js';
 
 /** Limita un porcentaje al intervalo visible de cero a cien.
  * @param {number} value Porcentaje original.
@@ -165,10 +166,10 @@ export default function Dashboard({ event, students, logs, analytics, organizati
       extraGuests: capacityGroups.filter((student) => getCapacityState(student).hasExtraGuest).length,
       coursesList: Object.values(courseMap).sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true })),
       totalRecords: analyticsIsCurrent ? analytics.totalRecords : logs.length,
-      doorsList: analyticsIsCurrent ? analytics.doorsList : recentDoors,
+      doorsList: mergeAccessMetrics(event, analyticsIsCurrent ? analytics.doorsList : recentDoors),
       activityByHour: analyticsIsCurrent ? analytics.activityByHour : recentHours
     };
-  }, [students, logs, analytics]);
+  }, [students, logs, analytics, event]);
 
   const peakHourlyPeople = Math.max(1, ...stats.activityByHour.map((hour) => hour.people));
   const peakDoorPeople = Math.max(1, ...stats.doorsList.map((door) => door.people));

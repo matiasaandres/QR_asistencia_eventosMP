@@ -27,3 +27,6 @@ tmp/
 
 .vercel
 .firebase
+.env.local
+
+.env*

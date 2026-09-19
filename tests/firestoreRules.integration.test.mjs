@@ -6,7 +6,8 @@ import {
   assertSucceeds,
   initializeTestEnvironment
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, runTransaction, setDoc, Timestamp } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, runTransaction, setDoc, Timestamp, writeBatch } from 'firebase/firestore';
+import { createSchoolVenue } from '../src/services/seatingPolicy.js';
 
 const projectId = 'demo-mundopalabra-rules';
 const organizationId = 'escuela-prueba';
@@ -185,6 +186,81 @@ rulesTest('acepta un movimiento familiar solo si actualiza el cupo compartido', 
   const family = await assertSucceeds(getDoc(doc(db, `${eventPath}/families/${familyId}`)));
   assert.equal(family.data().enteredCount, 1);
   assert.equal(family.data().lastLogId, 'log-familia');
+});
+
+rulesTest('permite archivar eventos anteriores sin abrir otras modificaciones ni dar permiso al operador', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), eventPath), {
+      id: eventId,
+      name: 'Evento antiguo',
+      archived: false,
+      updatedAt: new Date().toISOString()
+    });
+  });
+
+  const ref = doc(adminDb(), eventPath);
+  await assertSucceeds(setDoc(ref, { archived: true, updatedAt: new Date().toISOString() }, { merge: true }));
+  assert.equal((await assertSucceeds(getDoc(ref))).data().archived, true);
+  await assertFails(setDoc(ref, { name: 'Cambio indebido' }, { merge: true }));
+  await assertFails(setDoc(doc(operatorDb(), eventPath), { archived: false, updatedAt: new Date().toISOString() }, { merge: true }));
+});
+
+rulesTest('el claim maestro permite administrar y el correo por sí solo no concede acceso', async () => {
+  const master = environment.authenticatedContext('master-user', { platformAdmin: true }).firestore();
+  const emailOnly = environment.authenticatedContext('other-user', { email: 'matias.andres.mh@gmail.com' }).firestore();
+  await assertSucceeds(getDoc(doc(master, `organizations/${organizationId}`)));
+  await assertSucceeds(setDoc(doc(master, eventPath), { archived: true, updatedAt: new Date().toISOString() }, { merge: true }));
+  await assertFails(getDoc(doc(emailOnly, `organizations/${organizationId}`)));
+});
+
+rulesTest('actualiza accesos de un evento antiguo y permite dejar uno solo', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), eventPath), { id: eventId, name: 'Evento anterior', doors: ['Puerta 1', 'Puerta 2'] });
+  });
+  const doors = ['Puerta 1', 'Puerta 2', 'Entrada norte'];
+  await assertSucceeds(setDoc(doc(adminDb(), eventPath), { doors, updatedAt: new Date().toISOString() }, { merge: true }));
+  assert.deepEqual((await getDoc(doc(adminDb(), eventPath))).data().doors, doors);
+  await assertFails(setDoc(doc(operatorDb(), eventPath), { doors: ['Puerta 1', 'Puerta 2'], updatedAt: new Date().toISOString() }, { merge: true }));
+  await assertSucceeds(setDoc(doc(adminDb(), eventPath), { doors: ['Entrada norte'], updatedAt: new Date().toISOString() }, { merge: true }));
+  await assertFails(setDoc(doc(adminDb(), eventPath), { doors: [], updatedAt: new Date().toISOString() }, { merge: true }));
+});
+
+rulesTest('exige una entrada de auditoría inmutable para cambiar roles', async () => {
+  const memberPath = `organizations/${organizationId}/members/viewer-user`;
+  const auditPath = `organizations/${organizationId}/adminAudit/role-change-1`;
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), memberPath), {
+      userId: 'viewer-user', email: 'viewer@example.com', role: 'viewer', status: 'active', createdAt: new Date().toISOString()
+    });
+  });
+  await assertFails(setDoc(doc(adminDb(), memberPath), { role: 'operator' }, { merge: true }));
+  const administrator = adminDb();
+  const batch = writeBatch(administrator);
+  batch.set(doc(administrator, auditPath), {
+    action: 'MEMBER_ROLE_CHANGED', targetUid: 'viewer-user', actorUid: 'admin-user',
+    before: 'viewer', after: 'operator', at: new Date().toISOString()
+  });
+  batch.update(doc(administrator, memberPath), { role: 'operator', lastRoleAuditId: 'role-change-1', updatedAt: new Date().toISOString() });
+  await assertSucceeds(batch.commit());
+  assert.equal((await getDoc(doc(adminDb(), memberPath))).data().role, 'operator');
+  await assertFails(deleteDoc(doc(adminDb(), auditPath)));
+});
+
+rulesTest('permite crear recintos escolares medidos al administrador y los bloquea al operador', async () => {
+  const venue = createSchoolVenue({ name: 'Multicancha de prueba', spaceType: 'multicancha',
+    widthMeters: 20, lengthMeters: 36, rows: 4, seatsPerRow: 6 });
+  const path = `organizations/${organizationId}/venues/${venue.id}`;
+  await assertSucceeds(setDoc(doc(adminDb(), path), venue));
+  await assertFails(setDoc(doc(operatorDb(), path), venue));
+});
+
+rulesTest('solo el administrador puede eliminar un recinto', async () => {
+  const venue = createSchoolVenue({ name: 'Recinto eliminable', widthMeters: 20, lengthMeters: 28,
+    rows: 4, seatsPerRow: 8 });
+  const path = `organizations/${organizationId}/venues/${venue.id}`;
+  await assertSucceeds(setDoc(doc(adminDb(), path), venue));
+  await assertFails(deleteDoc(doc(operatorDb(), path)));
+  await assertSucceeds(deleteDoc(doc(adminDb(), path)));
 });
 
 rulesTest('rechaza bitácoras sueltas, saltos de contador y agregados escritos por operadores', async () => {

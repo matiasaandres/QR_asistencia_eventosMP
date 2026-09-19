@@ -4,7 +4,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Copy, Eye, KeyRound, MailPlus, ScanLine, Shield, ShieldCheck, Trash2, UserCheck, UserCog, UserX, XCircle } from 'lucide-react';
-import { createInvitation, removeOrganizationMember, subscribeToMembers, updateOrganizationMemberStatus } from '../services/organizations';
+import { createInvitation, removeOrganizationMember, subscribeToAdminAudit, subscribeToMembers, updateOrganizationMemberRole, updateOrganizationMemberStatus } from '../services/organizations';
 
 const ROLE_LABELS = { admin: 'Administrador', operator: 'Operador de acceso', viewer: 'Solo consulta' };
 
@@ -106,8 +106,23 @@ export default function MembersManager({ organization, currentUserId }) {
   const [result, setResult] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
   const [busyMemberId, setBusyMemberId] = useState('');
+  const [auditEntries, setAuditEntries] = useState([]);
 
   useEffect(() => subscribeToMembers(organization.id, setMembers), [organization.id]);
+  useEffect(() => subscribeToAdminAudit(organization.id, setAuditEntries), [organization.id]);
+
+  const handleRoleChange = async (member, nextRole) => {
+    if (member.role === nextRole) return;
+    if (!window.confirm(`¿Cambiar el rol de ${member.displayName || member.email} a ${ROLE_LABELS[nextRole]}?`)) return;
+    setBusyMemberId(member.id);
+    try {
+      await updateOrganizationMemberRole({ organizationId: organization.id, userId: member.id, role: nextRole });
+    } catch (error) {
+      alert(`No fue posible cambiar el rol: ${error.message}`);
+    } finally {
+      setBusyMemberId('');
+    }
+  };
 
   /** Crea una invitación para incorporar un miembro.
    * @param {SubmitEvent} event Evento de envío del formulario.
@@ -236,6 +251,7 @@ export default function MembersManager({ organization, currentUserId }) {
               <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><p className="truncate font-bold text-slate-900">{member.displayName || member.email}</p>{isOwner && <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-extrabold text-violet-800">Propietario</span>}{isSelf && <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-extrabold text-slate-700">Tu cuenta</span>}</div><p className="truncate text-xs text-slate-500">{member.email}</p></div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-1 text-xs font-bold text-sky-800"><Shield className="h-3.5 w-3.5" /> {ROLE_LABELS[member.role] || member.role}</span>
+                <select aria-label={`Cambiar rol de ${member.displayName || member.email}`} value={member.role} disabled={isProtected || busyMemberId === member.id} onChange={(event) => handleRoleChange(member, event.target.value)} className="min-h-10 rounded-lg border border-sky-200 bg-white px-2 text-xs font-bold text-sky-900 disabled:opacity-50"><option value="admin">Administrador</option><option value="operator">Operador</option><option value="viewer">Solo consulta</option></select>
                 <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold ${isDisabled ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'}`}>{isDisabled ? <UserX className="h-3.5 w-3.5" /> : <UserCheck className="h-3.5 w-3.5" />}{isDisabled ? 'Deshabilitado' : 'Activo'}</span>
                 <button type="button" disabled={isProtected || busyMemberId === member.id} onClick={() => handleMemberStatus(member)} className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-40 ${isDisabled ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200' : 'bg-amber-100 text-amber-900 hover:bg-amber-200'}`} title={isProtected ? 'La cuenta propietaria o tu propia cuenta no puede modificarse desde aquí' : ''}>{isDisabled ? <UserCheck className="h-3.5 w-3.5" /> : <UserX className="h-3.5 w-3.5" />}{isDisabled ? 'Reactivar' : 'Deshabilitar'}</button>
                 <button type="button" disabled={isProtected || busyMemberId === member.id} onClick={() => handleRemoveMember(member)} className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40" title={isProtected ? 'La cuenta propietaria o tu propia cuenta no puede eliminarse' : ''}><Trash2 className="h-3.5 w-3.5" /> Eliminar acceso</button>
@@ -245,6 +261,7 @@ export default function MembersManager({ organization, currentUserId }) {
           {!members.length && <p className="p-6 text-center text-sm text-slate-500">No hay usuarios registrados en esta escuela.</p>}
         </div>
       </section>
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><h2 className="font-extrabold text-slate-900">Actividad administrativa reciente</h2><p className="mt-1 text-xs text-slate-600">Cambios de rol y acceso de usuarios; los registros no se pueden editar.</p>{auditEntries.length ? <ul className="mt-3 divide-y divide-slate-100 text-xs">{auditEntries.map((entry) => <li key={entry.id} className="py-2 text-slate-700"><strong>{entry.action === 'MEMBER_ROLE_CHANGED' ? `Rol: ${ROLE_LABELS[entry.before]} → ${ROLE_LABELS[entry.after]}` : entry.action === 'MEMBER_REMOVED' ? 'Acceso eliminado' : entry.action === 'MEMBER_DISABLED' ? 'Acceso deshabilitado' : 'Acceso reactivado'}</strong> · {members.find((member) => member.id === entry.targetUid)?.email || entry.targetUid} · {new Date(entry.at).toLocaleString('es-CL')}</li>)}</ul> : <p className="mt-3 text-xs text-slate-500">Sin cambios registrados.</p>}</section>
     </div>
   );
 }

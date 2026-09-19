@@ -63,6 +63,7 @@ export default function StudentsManager({
   onSaveFamily,
   onDeleteStudents,
   onOpenCardPrinter, 
+  onIssueGuardianCode,
   onSelectStudent 
 }) {
   const [searchTerm, setSearchTerm] = useState('');
@@ -84,6 +85,20 @@ export default function StudentsManager({
   const [courseFilter, setCourseFilter] = useState('ALL');
   const [capacityFilter, setCapacityFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [guardianLink, setGuardianLink] = useState(null);
+  const [guardianBusyId, setGuardianBusyId] = useState('');
+
+  const createGuardianLink = async (student) => {
+    setGuardianBusyId(student.id);
+    try {
+      const issued = await onIssueGuardianCode(student.id);
+      setGuardianLink({ studentName: student.name, url: `${window.location.origin}/guardian#code=${encodeURIComponent(issued.code)}`, expiresAt: issued.expiresAt });
+    } catch (error) {
+      alert(`No fue posible generar el enlace: ${error.message}`);
+    } finally {
+      setGuardianBusyId('');
+    }
+  };
 
   const familyOptions = [...new Set(students.map((student) => student.familyId).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, 'es', { numeric: true }))
@@ -480,6 +495,7 @@ export default function StudentsManager({
           <span>{importStatus}</span>
         </div>
       )}
+      {guardianLink && <div role="status" className="rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-950"><p className="font-extrabold">Enlace de un solo uso para {guardianLink.studentName}</p><p className="mt-1 text-xs">Vence el {new Date(guardianLink.expiresAt).toLocaleString('es-CL')}. Entrégalo directamente al apoderado por un canal seguro. Una vez abierto no podrá reutilizarse.</p><input readOnly aria-label="Enlace de recuperación" value={guardianLink.url} onFocus={(event) => event.target.select()} className="mt-3 w-full rounded-lg border border-sky-200 bg-white px-3 py-2 text-xs" /><div className="mt-2 flex gap-2"><button type="button" onClick={() => navigator.clipboard.writeText(guardianLink.url)} className="min-h-11 rounded-lg bg-sky-700 px-3 py-2 font-bold text-white">Copiar enlace</button><button type="button" onClick={() => setGuardianLink(null)} className="min-h-11 rounded-lg px-3 py-2 font-bold text-sky-900">Cerrar</button></div></div>}
 
       {/* Global capacity administration */}
       <div className="rounded-2xl border border-indigo-200 bg-indigo-50 p-4 shadow-sm">
@@ -734,6 +750,7 @@ export default function StudentsManager({
                           <QrCode className="w-3.5 h-3.5" />
                           <span>Ver QR</span>
                         </button>
+                        {onIssueGuardianCode && <button type="button" disabled={capacity.isAccessBlocked || guardianBusyId === s.id} onClick={() => createGuardianLink(s)} className="min-h-10 rounded-lg bg-sky-50 px-3 py-2 font-bold text-sky-800 disabled:opacity-40">{guardianBusyId === s.id ? 'Generando…' : 'Enlace apoderado'}</button>}
                         <button
                           onClick={() => onSelectStudent(s)}
                           disabled={capacity.isAccessBlocked}

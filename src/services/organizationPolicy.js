@@ -33,7 +33,6 @@ export const ORGANIZATION_PLAN_DETAILS = {
     features: ['Uso continuo durante el periodo anual', 'Administración integral de la escuela', 'Historial, reportes y respaldos continuos']
   }
 };
-export const MASTER_ADMIN_EMAIL = 'matias.andres.mh@gmail.com';
 
 /**
  * Obtiene la descripción comercial de un plan, usando piloto como respaldo.
@@ -100,7 +99,7 @@ export function canManageOrganization(role) { return role === 'admin'; }
 export function canOperateAccess(role) { return role === 'admin' || role === 'operator'; }
 
 /**
- * Evalúa claims y compatibilidad heredada para identificar a la cuenta maestra.
+ * Evalúa los Custom Claims de Firebase para identificar a la cuenta maestra.
  * @param {object|null} user Usuario autenticado de Firebase.
  * @returns {boolean} `true` cuando posee privilegios de plataforma.
  */
@@ -109,14 +108,10 @@ export function isPlatformAdmin(user) {
   if (
     user.customClaims?.platformAdmin === true ||
     user.customClaims?.role === 'master_admin' ||
-    user.platformAdmin === true ||
-    user.isMasterAdmin === true ||
-    user.role === 'master_admin' ||
     user.claims?.platformAdmin === true ||
-    user.token?.platformAdmin === true ||
-    user.token?.claims?.platformAdmin === true
+    user.claims?.role === 'master_admin'
   ) {
     return true;
   }
-  return String(user?.email || '').trim().toLowerCase() === MASTER_ADMIN_EMAIL;
+  return false;
 }

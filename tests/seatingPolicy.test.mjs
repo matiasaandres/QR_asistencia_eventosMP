@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addVenueElement,
   assignSeats,
   autoAssignCourseOwners,
   buildSeatOwners,
   createCcbbVenue,
   createEmptySeatPlan,
   createGridVenue,
+  createSchoolVenue,
   createVisualVenue,
   getAllSeats,
+  moveVenueElement,
   getOwnersForCourse,
   getStudentSeats,
   normalizeVenue,
@@ -69,6 +72,97 @@ test('crea un recinto visual con escenario, filas y columnas configurables', () 
   assert.equal(venue.floors[0].sections[0].name, 'Platea');
   assert.deepEqual(venue.floors[0].sections[0].rows, ['1', '2', '3']);
   assert.equal(venue.seatCount, 12);
+});
+
+test('maqueta una multicancha con medidas, cancha, escenario y sillas dentro del espacio', () => {
+  const venue = createSchoolVenue({ name: 'Multicancha escolar', spaceType: 'multicancha', widthMeters: 20,
+    lengthMeters: 36, rows: 8, seatsPerRow: 12, stagePosition: 'top' });
+  const floor = venue.floors[0];
+  const section = floor.sections[0];
+  assert.deepEqual(venue.dimensions, { widthMeters: 20, lengthMeters: 36 });
+  assert.equal(venue.seatCount, 96);
+  assert.ok(floor.layout.landmarks.some((item) => item.type === 'court'));
+  assert.ok(floor.layout.landmarks.some((item) => item.type === 'stage'));
+  assert.equal(section.layout.seatPositions.length, venue.seatCount);
+  assert.ok(section.layout.seatPositions.every((point) => point.x >= 0 && point.y >= 0));
+});
+
+test('maqueta un comedor con mesas y conserva los asientos al normalizarlo', () => {
+  const venue = createSchoolVenue({ name: 'Comedor', spaceType: 'comedor', widthMeters: 14,
+    lengthMeters: 20, rows: 5, seatsPerRow: 8, stagePosition: 'none' });
+  assert.ok(venue.floors[0].layout.landmarks.some((item) => item.type === 'tables'));
+  assert.equal(venue.floors[0].layout.landmarks.filter((item) => item.type === 'tables').length, 3);
+  assert.equal(venue.floors[0].layout.landmarks.some((item) => item.type === 'stage'), false);
+  assert.deepEqual(getAllSeats(normalizeVenue(venue)).map((seat) => seat.id), getAllSeats(venue).map((seat) => seat.id));
+  assert.throws(() => createSchoolVenue({ name: 'Pequeño', widthMeters: 5, lengthMeters: 5, rows: 30, seatsPerRow: 30 }), /necesitas al menos/);
+});
+
+test('puede ubicar el mismo bloque de sillas a diferentes lados sin cambiar sus identificadores', () => {
+  const common = { name: 'Patio central', spaceType: 'patio', widthMeters: 20, lengthMeters: 25, rows: 4, seatsPerRow: 6 };
+  const left = createSchoolVenue({ ...common, chairPosition: 'left' });
+  const right = createSchoolVenue({ ...common, chairPosition: 'right' });
+  assert.ok(left.floors[0].sections[0].layout.x < right.floors[0].sections[0].layout.x);
+  assert.deepEqual(getAllSeats(left).map((seat) => seat.id), getAllSeats(right).map((seat) => seat.id));
+});
+
+test('agrega escenario y pasillos desde la paleta y conserva los asientos', () => {
+  const venue = createSchoolVenue({ name: 'Patio editable', widthMeters: 25, lengthMeters: 32,
+    rows: 6, seatsPerRow: 10, verticalAisles: 0, horizontalAisles: 0, stagePosition: 'none' });
+  const floorId = venue.floors[0].id;
+  const withStage = addVenueElement(venue, floorId, 'stage', 250, 10);
+  const withVertical = addVenueElement(withStage, floorId, 'vertical-aisle', 450, 280);
+  const withHorizontal = addVenueElement(withVertical, floorId, 'horizontal-aisle', 350, 420);
+  assert.equal(withHorizontal.floors[0].layout.landmarks.filter((item) => item.type === 'stage').length, 1);
+  assert.equal(withHorizontal.floors[0].layout.landmarks.filter((item) => item.type === 'aisle').length, 2);
+  assert.equal(withHorizontal.floors[0].sections[0].layout.aisles.afterColumns.length, 1);
+  assert.equal(withHorizontal.floors[0].sections[0].layout.aisles.afterRows.length, 1);
+  assert.deepEqual(getAllSeats(withHorizontal).map((seat) => seat.id), getAllSeats(venue).map((seat) => seat.id));
+  assert.throws(() => addVenueElement(withHorizontal, floorId, 'stage', 250, 10), /Ya existe/);
+});
+
+test('distribuye varios pasillos verticales y transversales sin crear asientos encima', () => {
+  const venue = createSchoolVenue({ name: 'Multicancha con pasillos', widthMeters: 25, lengthMeters: 36,
+    rows: 8, seatsPerRow: 12, verticalAisles: 2, horizontalAisles: 2, aisleWidthMeters: 1.5, stagePosition: 'top' });
+  const layout = venue.floors[0].sections[0].layout;
+  assert.deepEqual(layout.aisles.afterColumns, [4, 8]);
+  assert.deepEqual(layout.aisles.afterRows, [3, 5]);
+  assert.equal(venue.floors[0].layout.landmarks.filter((item) => item.type === 'aisle').length, 4);
+  assert.ok(layout.seatPositions[4].x - layout.seatPositions[3].x > layout.seatSize + layout.aisles.columnGap);
+  assert.ok(layout.seatPositions[3 * 12].y - layout.seatPositions[2 * 12].y > layout.seatSize + layout.aisles.rowGap);
+  const obstacles = venue.floors[0].layout.landmarks.filter((item) => item.type !== 'court');
+  for (const obstacle of obstacles) {
+    for (const seat of layout.seatPositions) {
+      const seatX = layout.x + seat.x;
+      const seatY = layout.y + seat.y;
+      assert.equal(obstacle.x < seatX + layout.seatSize && obstacle.x + obstacle.width > seatX
+        && obstacle.y < seatY + layout.seatSize + 4 && obstacle.y + obstacle.height > seatY,
+      false, `${obstacle.label} se superpone a una silla`);
+    }
+  }
+});
+
+test('realinea pasillos de recintos guardados con el bloque de sillas', () => {
+  const current = createSchoolVenue({ name: 'Salón guardado', widthMeters: 20, lengthMeters: 28,
+    rows: 6, seatsPerRow: 8, horizontalAisles: 1 });
+  const legacy = structuredClone(current);
+  const marker = legacy.floors[0].layout.landmarks.find((item) => item.id === 'pasillo-horizontal-1');
+  marker.y -= 4;
+  const restored = normalizeVenue(legacy);
+  assert.equal(restored.floors[0].layout.landmarks.find((item) => item.id === marker.id).y, marker.y + 4);
+  assert.deepEqual(getAllSeats(restored).map((seat) => seat.id), getAllSeats(current).map((seat) => seat.id));
+});
+
+test('arrastra un pasillo a otro hueco y mueve las sillas sin alterar sus IDs', () => {
+  const original = createSchoolVenue({ name: 'Gimnasio', spaceType: 'gimnasio', widthMeters: 24,
+    lengthMeters: 32, rows: 6, seatsPerRow: 8, verticalAisles: 2, horizontalAisles: 1, stagePosition: 'top' });
+  const floor = original.floors[0];
+  const section = floor.sections[0];
+  const moved = moveVenueElement(original, floor.id, 'pasillo-vertical-1', section.layout.x + section.layout.seatSize * 6, 0);
+  assert.notDeepEqual(moved.floors[0].sections[0].layout.aisles.afterColumns, section.layout.aisles.afterColumns);
+  assert.deepEqual(getAllSeats(moved).map((seat) => seat.id), getAllSeats(original).map((seat) => seat.id));
+  assert.deepEqual(original.floors[0].sections[0].layout.aisles.afterColumns, [3, 5]);
+  const stage = floor.layout.landmarks.find((item) => item.type === 'stage');
+  assert.throws(() => moveVenueElement(original, floor.id, stage.id, section.layout.x, section.layout.y), /fuera del bloque/);
 });
 
 test('asigna y libera varios asientos por curso y familia', () => {

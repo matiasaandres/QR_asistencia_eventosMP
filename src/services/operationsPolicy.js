@@ -13,6 +13,16 @@ export const EVENT_STATUS_LABELS = {
   closed: 'Cerrado'
 };
 
+/** Omite dispositivos antiguos o asociados a accesos retirados. */
+export function relevantDoorSessions(sessions = [], accessNames = [], now = new Date()) {
+  const current = new Date(now).getTime();
+  return sessions.filter((session) => {
+    const seen = new Date(session.lastSeenAt || 0).getTime();
+    return Number.isFinite(seen) && current - seen <= 24 * 60 * 60 * 1000
+      && (!accessNames.length || accessNames.includes(session.doorName));
+  });
+}
+
 /** Agrupa estudiantes activos por familia y calcula su estado operativo.
  * @param {Array<object>} students Nómina del evento.
  * @returns {Array<object>} Grupos familiares ordenados.
@@ -66,11 +76,6 @@ export function buildDoorMetrics(doors = [], logs = [], now = new Date()) {
  */
 export function buildOperationalAlerts({ students = [], logs = [], doors = [], now = new Date() } = {}) {
   const alerts = [];
-  const unique = getUniqueCapacityStudents(students.filter((student) => !getCapacityState(student).isAccessBlocked));
-  const full = unique.filter((student) => getCapacityState(student).isFull);
-  if (full.length) alerts.push({ id: 'capacity', severity: 'high', title: 'Cupos agotados', detail: `${full.length} familia(s) completaron su cupo.` });
-  const pending = unique.filter((student) => getCapacityState(student).enteredCount === 0);
-  if (pending.length) alerts.push({ id: 'pending', severity: 'medium', title: 'Familias pendientes', detail: `${pending.length} familia(s) habilitadas aún no registran llegada.` });
 
   const recentBySubject = new Map();
   [...logs].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp)).forEach((log) => {

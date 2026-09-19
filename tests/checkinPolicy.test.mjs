@@ -39,12 +39,12 @@ test('usa cinco solo cuando la capacidad no existe o no es numérica', () => {
   assert.equal(normalizeCapacityValue(-3), 0);
 });
 
-test('agrega Puerta 1 y Puerta 2 sin duplicarlas ni borrar las existentes', () => {
+test('conserva las puertas configuradas sin restaurar accesos eliminados', () => {
   const event = ensureRequiredDoors({
     id: 'evento',
     doors: ['Acceso Principal', 'Puerta 1', '  Acceso Principal  ']
   });
-  assert.deepEqual(event.doors, ['Acceso Principal', 'Puerta 1', 'Puerta 2']);
+  assert.deepEqual(event.doors, ['Acceso Principal', 'Puerta 1']);
 });
 
 test('calcula un ingreso parcial y uno que completa exactamente el cupo', () => {

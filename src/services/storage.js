@@ -5,6 +5,8 @@
  */
 
 import { initFirebase } from './firebase.js';
+import { validateAccessDoors } from './accessPolicy.js';
+import { resolveAccess, updateAccessRegistry } from './accessRegistry.js';
 import { INITIAL_STUDENTS, INITIAL_EVENT } from '../mock/sampleStudents.js';
 import {
   createMovementPlan,
@@ -56,6 +58,7 @@ import {
   summarizeAnalytics
 } from './logAnalytics.js';
 import { rebuildAttendanceFromLogs } from './attendanceReplay.js';
+import { getAccessSyncMode } from './syncPolicy.js';
 import {
   createEventEnrollment,
   createStudentProfile,
@@ -430,6 +433,26 @@ export async function updateEvent(organizationId, eventData) {
     : updatedEvent;
 }
 
+/** Actualiza solamente la lista de accesos de un evento, incluso si el evento es anterior al esquema actual. */
+export async function updateEventDoors(organizationId, eventId, doors, { renamedFrom = '' } = {}) {
+  if (!eventId) throw new Error('Selecciona un evento válido.');
+  const validDoors = validateAccessDoors(doors);
+  const currentEvent = getLocalEvents(organizationId).find((item) => item.id === eventId);
+  const accessRegistry = updateAccessRegistry(currentEvent?.doors || [], currentEvent?.accessRegistry, validDoors, renamedFrom);
+  const updatedAt = new Date().toISOString();
+  const { db, isConfigured } = initFirebase();
+  if (isConfigured && db) {
+    await setDoc(eventDoc(db, organizationId, eventId), { doors: validDoors, accessRegistry, updatedAt }, { merge: true });
+  }
+  const events = getLocalEvents(organizationId).map((item) => (
+    item.id === eventId ? { ...item, doors: validDoors, accessRegistry, updatedAt } : item
+  ));
+  saveLocalEvents(organizationId, events);
+  const updated = events.find((item) => item.id === eventId);
+  if (updated && getCurrentEvent(organizationId).id === eventId) saveCurrentEvent(organizationId, updated);
+  return updated;
+}
+
 /** Crea un evento y opcionalmente copia estudiantes y familias.
  * @param {string} organizationId Organización.
  * @param {object} eventData Datos base del evento.
@@ -523,7 +546,7 @@ export function subscribeToStudents(organizationId, eventId, onUpdate) {
     let rawStudents = null;
     let families = null;
     let profiles = null;
-    let mode = 'cloud';
+    const sourceModes = { students: 'loading', families: 'loading', directory: 'loading' };
     /** Publica estudiantes hidratados y familias sincronizadas.
      * @returns {void}
      */
@@ -537,7 +560,7 @@ export function subscribeToStudents(organizationId, eventId, onUpdate) {
       )), families).filter((student) => student.deleted !== true);
       localStorage.setItem(storedStudentsKey(organizationId, eventId), JSON.stringify(students));
       localStorage.setItem(storedFamiliesKey(organizationId, eventId), JSON.stringify(families));
-      onUpdate(students, mode);
+      onUpdate(students, getAccessSyncMode(Object.values(sourceModes)));
     };
     const unsubscribeStudents = onSnapshot(
       studentsCol,
@@ -547,11 +570,12 @@ export function subscribeToStudents(organizationId, eventId, onUpdate) {
           ...d.data(),
           id: d.id
         }));
-        mode = snapshot.metadata.fromCache ? 'offline' : 'cloud';
+        sourceModes.students = snapshot.metadata.fromCache ? 'offline' : 'cloud';
         emit();
       },
       (error) => {
         console.warn("Firestore subscription error:", error);
+        sourceModes.students = 'error';
         // Never silently switch a cloud deployment to independent local data.
         // Show the durable cache, but mark synchronization as failed.
         loadCachedStudents(organizationId, eventId, onUpdate, 'error');
@@ -562,13 +586,13 @@ export function subscribeToStudents(organizationId, eventId, onUpdate) {
       { includeMetadataChanges: true },
       (snapshot) => {
         families = snapshot.docs.map((item) => ({ ...item.data(), id: item.id }));
-        if (snapshot.metadata.fromCache) mode = 'offline';
+        sourceModes.families = snapshot.metadata.fromCache ? 'offline' : 'cloud';
         emit();
       },
       (error) => {
         console.warn('Firestore families subscription error:', error);
         families = JSON.parse(localStorage.getItem(storedFamiliesKey(organizationId, eventId)) || '[]');
-        mode = 'error';
+        sourceModes.families = 'error';
         emit();
       }
     );
@@ -577,13 +601,13 @@ export function subscribeToStudents(organizationId, eventId, onUpdate) {
       { includeMetadataChanges: true },
       (snapshot) => {
         profiles = snapshot.docs.map((item) => ({ ...item.data(), id: item.id }));
-        if (snapshot.metadata.fromCache) mode = 'offline';
+        sourceModes.directory = snapshot.metadata.fromCache ? 'offline' : 'cloud';
         emit();
       },
       (error) => {
         console.warn('Firestore student directory subscription error:', error);
         profiles = [];
-        mode = 'error';
+        sourceModes.directory = 'error';
         emit();
       }
     );
@@ -825,7 +849,7 @@ export function subscribeToEventAnalytics(organizationId, eventId, onUpdate) {
  * @param {string} eventId Evento.
  * @returns {Promise<void>} Promesa de reconstrucción.
  */
-export async function ensureEventAnalytics(organizationId, eventId) {
+export async function ensureEventAnalytics(organizationId, eventId, { force = false } = {}) {
   const { db, isConfigured } = initFirebase();
   if (!isConfigured || !db) return;
   const metaRef = eventAnalyticsDoc(db, organizationId, eventId, 'meta');
@@ -838,7 +862,7 @@ export async function ensureEventAnalytics(organizationId, eventId) {
     getCountFromServer(eventLogs(db, organizationId, eventId))
   ]);
   const currentMeta = metaSnapshot.exists() ? metaSnapshot.data() : null;
-  if (currentMeta?.version === LOG_ANALYTICS_VERSION
+  if (!force && currentMeta?.version === LOG_ANALYTICS_VERSION
     && currentMeta.sourceLogCount === logCountSnapshot.data().count) return;
 
   const [logsSnapshot, analyticsSnapshot] = await Promise.all([
@@ -949,7 +973,7 @@ export async function deleteLogEntry(organizationId, eventId, log) {
 
       transaction.delete(logRef);
     });
-    await ensureEventAnalytics(organizationId, eventId);
+    await ensureEventAnalytics(organizationId, eventId, { force: true });
   }
 
   const storageKey = organizationKey(LOCAL_STORAGE_KEY_LOGS, organizationId) + eventId;
@@ -1092,7 +1116,7 @@ export async function registerCheckIn({
    * @param {object} plan Plan de movimiento.
    * @returns {object} Datos del movimiento.
    */
-  const buildLogData = (student, plan) => ({
+  const buildLogData = (student, plan, accessId) => ({
     studentId,
     ...(student.familyId ? {
       familyId: student.familyId
@@ -1107,6 +1131,7 @@ export async function registerCheckIn({
     insideAfter: plan.newInside,
     maxCapacity: getCapacityState(student).maxCapacity,
     doorName: doorName || 'Acceso Principal',
+    ...(accessId ? { doorId: accessId } : {}),
     timestamp: timestampIso,
     formattedTime,
     formattedDate,
@@ -1191,7 +1216,7 @@ export async function registerCheckIn({
 
       // Student counter and audit log commit together. A transaction retry uses
       // the same log ID, so concurrent scans cannot create duplicate entries.
-      const logData = buildLogData(effectiveStudent, plan);
+      const logData = buildLogData(effectiveStudent, plan, resolveAccess(eventSnapshot.data(), doorName)?.id);
       transaction.set(logRef, logData);
       if (updateAnalytics) applyLogAnalytics(transaction, db, organizationId, eventId, logData, logRef.id);
       transaction.set(eventDoorDoc(db, organizationId, eventId, getDeviceId()), {
@@ -1268,7 +1293,7 @@ export async function registerCheckIn({
 
     const logEntry = {
       id: 'log_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
-      ...buildLogData(student, plan)
+      ...buildLogData(student, plan, resolveAccess(getLocalEvents(organizationId).find((item) => item.id === eventId), doorName)?.id)
     };
 
     logs.unshift(logEntry);
@@ -1441,6 +1466,23 @@ export function subscribeToDoorSessions(organizationId, eventId, onUpdate) {
   }
   onUpdate(JSON.parse(localStorage.getItem(localKey) || '[]'));
   return () => {};
+}
+
+/** Elimina sesiones sin presencia durante más de un día. Solo lo ejecuta un administrador. */
+export async function pruneStaleDoorSessions(organizationId, eventId, now = Date.now()) {
+  const { db, isConfigured } = initFirebase();
+  if (!isConfigured || !db) return 0;
+  const snapshot = await getDocs(eventDoors(db, organizationId, eventId));
+  const stale = snapshot.docs.filter((item) => {
+    const lastSeen = new Date(item.data().lastSeenAt || 0).getTime();
+    return !Number.isFinite(lastSeen) || now - lastSeen > 24 * 60 * 60 * 1000;
+  });
+  for (let index = 0; index < stale.length; index += 400) {
+    const batch = writeBatch(db);
+    stale.slice(index, index + 400).forEach((item) => batch.delete(item.ref));
+    await batch.commit();
+  }
+  return stale.length;
 }
 
 /** Registra la presencia de una puerta y su dispositivo operador.

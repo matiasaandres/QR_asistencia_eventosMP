@@ -5,19 +5,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Armchair, Building2, Check, Download, Eraser, Layers3, MousePointer2,
-  Plus, Save, Sparkles, Tags, UsersRound, X
+  Plus, Save, Sparkles, Tags, Trash2, UsersRound, X
 } from 'lucide-react';
 import {
   assignSeats,
+  addVenueElement,
   autoAssignCourseOwners,
   buildSeatOwners,
   createCcbbVenue,
   createEmptySeatPlan,
-  createVisualVenue,
+  createSchoolVenue,
+  CHAIR_POSITIONS,
   getAllSeats,
+  getEvenAisleBreaks,
+  moveVenueElement,
   getOwnersForCourse,
   releaseSeats,
   SEAT_COLORS,
+  SCHOOL_SPACE_TYPES,
   STAGE_POSITIONS,
   summarizeSeatPlan
 } from '../services/seatingPolicy.js';
@@ -44,7 +49,7 @@ function SeatButton({ seat, assignment, selected, onToggle, onDragStart, onDragE
       onPointerDown={(event) => onDragStart?.(seat.id, event)}
       onPointerEnter={(event) => onDragEnter?.(seat.id, event)}
       onClick={(event) => { if (event.detail === 0) onToggle(seat.id); }}
-      className={`relative flex select-none items-center justify-center rounded-t-lg rounded-b-sm border-2 text-[8px] font-black transition-transform hover:-translate-y-0.5 ${selected ? 'z-10 border-slate-950 ring-2 ring-sky-300' : 'border-slate-400/70'}`}
+      className={`pointer-events-auto relative flex select-none items-center justify-center rounded-t-lg rounded-b-sm border-2 text-[8px] font-black transition-transform hover:-translate-y-0.5 ${selected ? 'z-10 border-slate-950 ring-2 ring-sky-300' : 'border-slate-400/70'}`}
       style={{ width: size, height: size + 4, touchAction: 'none', backgroundColor: background, color: assignment ? '#ffffff' : '#475569' }}
     >
       {seat.number}
@@ -54,31 +59,82 @@ function SeatButton({ seat, assignment, selected, onToggle, onDragStart, onDragE
 }
 
 /** Muestra todos los bloques de una planta conservando su ubicación relativa. */
-function SpatialFloorMap({ floor, assignments, selectedSeats, onToggle, onDragStart, onDragEnter, onSelectSection, zoom }) {
+function SpatialFloorMap({ floor, assignments, selectedSeats, onToggle, onDragStart, onDragEnter, onSelectSection, zoom, editing, onMoveElement, onAddElement }) {
   const layout = floor?.layout;
+  const mapRef = useRef(null);
+  const elementDrag = useRef(null);
   if (!layout) return null;
   const scaledWidth = Math.round(layout.width * zoom);
   const scaledHeight = Math.round(layout.height * zoom);
   return (
     <div className="overflow-auto rounded-2xl border border-slate-200 bg-slate-100 p-3">
       <div className="relative mx-auto" style={{ width: scaledWidth, height: scaledHeight }}>
-        <div className="absolute left-0 top-0 origin-top-left overflow-hidden rounded-2xl border-2 border-slate-300 bg-white shadow-inner" style={{ width: layout.width, height: layout.height, transform: `scale(${zoom})` }}>
-          {(layout.landmarks || []).map((landmark) => (
+        <div ref={mapRef} onDragOver={editing ? (event) => { if (event.dataTransfer.types.includes('application/x-venue-element')) event.preventDefault(); } : undefined}
+          onDrop={editing ? (event) => {
+            const type = event.dataTransfer.getData('application/x-venue-element');
+            if (!type) return;
+            event.preventDefault();
+            const rect = mapRef.current.getBoundingClientRect();
+            onAddElement(type, (event.clientX - rect.left) / zoom, (event.clientY - rect.top) / zoom);
+          } : undefined}
+          className="absolute left-0 top-0 origin-top-left overflow-hidden rounded-2xl border-2 border-slate-300 bg-white shadow-inner" style={{ width: layout.width, height: layout.height, transform: `scale(${zoom})` }}>
+          {(layout.landmarks || []).map((landmark) => {
+            const movable = editing && landmark.type !== 'court';
+            const pointerPosition = (event) => {
+              const rect = mapRef.current?.getBoundingClientRect();
+              const drag = elementDrag.current;
+              if (!rect || !drag || drag.id !== landmark.id) return null;
+              return { x: (event.clientX - rect.left) / zoom - drag.offsetX,
+                y: (event.clientY - rect.top) / zoom - drag.offsetY };
+            };
+            return (
             <div
               key={landmark.id}
-              className={`absolute flex items-center justify-center border-2 text-center font-black ${landmark.type === 'stage' ? 'rounded-xl border-slate-500 bg-gradient-to-b from-slate-100 to-slate-300 text-2xl tracking-[0.18em] text-slate-800' : landmark.type === 'stairs' ? 'border-lime-500 bg-lime-100 text-sm text-lime-950' : 'border-slate-300 bg-slate-50 text-xs uppercase tracking-widest text-slate-400'}`}
+              role={movable ? 'button' : undefined}
+              tabIndex={movable ? 0 : undefined}
+              aria-label={movable ? `Mover ${landmark.label}` : undefined}
+              title={movable ? 'Arrastra para mover; también puedes usar las flechas del teclado' : undefined}
+              onPointerDown={movable ? (event) => {
+                event.preventDefault();
+                const rect = mapRef.current.getBoundingClientRect();
+                elementDrag.current = { id: landmark.id, offsetX: (event.clientX - rect.left) / zoom - landmark.x,
+                  offsetY: (event.clientY - rect.top) / zoom - landmark.y, moved: false };
+                event.currentTarget.setPointerCapture(event.pointerId);
+              } : undefined}
+              onPointerMove={movable ? (event) => {
+                const point = pointerPosition(event);
+                if (!point) return;
+                elementDrag.current.moved = true;
+                onMoveElement(landmark.id, point.x, point.y, false);
+              } : undefined}
+              onPointerUp={movable ? (event) => {
+                const point = pointerPosition(event);
+                const moved = elementDrag.current?.moved;
+                elementDrag.current = null;
+                if (point && moved) onMoveElement(landmark.id, point.x, point.y, true);
+              } : undefined}
+              onPointerCancel={movable ? () => { elementDrag.current = null; } : undefined}
+              onKeyDown={movable ? (event) => {
+                const delta = event.shiftKey ? 40 : 12;
+                const x = landmark.x + (event.key === 'ArrowRight' ? delta : event.key === 'ArrowLeft' ? -delta : 0);
+                const y = landmark.y + (event.key === 'ArrowDown' ? delta : event.key === 'ArrowUp' ? -delta : 0);
+                if (x === landmark.x && y === landmark.y) return;
+                event.preventDefault();
+                onMoveElement(landmark.id, x, y, true);
+              } : undefined}
+              className={`absolute flex border-2 text-center font-black ${landmark.type === 'court' ? 'items-start justify-start p-2' : 'items-center justify-center'} ${movable ? 'z-20 cursor-grab touch-none ring-2 ring-sky-400/70 active:cursor-grabbing' : ''} ${landmark.type === 'stage' ? 'rounded-xl border-slate-500 bg-gradient-to-b from-slate-100 to-slate-300 text-2xl tracking-[0.18em] text-slate-800' : landmark.type === 'court' ? 'rounded-2xl border-emerald-500 bg-emerald-50 text-xs tracking-[0.35em] text-emerald-600' : landmark.type === 'tables' ? 'rounded-xl border-amber-500 bg-amber-100 text-sm text-amber-900' : landmark.type === 'entrance' ? 'rounded-lg border-sky-500 bg-sky-100 text-xs text-sky-800' : landmark.type === 'aisle' ? 'border-dashed border-amber-500 bg-amber-100/80 text-[10px] text-amber-900' : landmark.type === 'stairs' ? 'border-lime-500 bg-lime-100 text-sm text-lime-950' : 'border-slate-300 bg-slate-50 text-xs uppercase tracking-widest text-slate-400'}`}
               style={{ left: landmark.x, top: landmark.y, width: landmark.width, height: landmark.height }}
             >
               {landmark.label}
             </div>
-          ))}
+          );})}
           {(floor.sections || []).map((mapSection) => {
             const sectionLayout = mapSection.layout;
             if (!sectionLayout) return null;
             return (
               <section
                 key={mapSection.id}
-                className="absolute rounded-xl border border-transparent p-1.5 hover:border-sky-200 hover:bg-sky-50/40"
+                className="pointer-events-none absolute"
                 style={{
                   left: sectionLayout.x,
                   top: sectionLayout.y,
@@ -87,7 +143,7 @@ function SpatialFloorMap({ floor, assignments, selectedSeats, onToggle, onDragSt
                   transformOrigin: 'center'
                 }}
               >
-                <button type="button" onClick={() => onSelectSection(mapSection)} className="mb-1 block w-full truncate text-center text-[10px] font-black uppercase tracking-wide text-slate-500 hover:text-sky-700">
+                <button type="button" onClick={() => onSelectSection(mapSection)} className="pointer-events-auto absolute bottom-full left-0 mb-1 block w-full truncate text-center text-[10px] font-black uppercase tracking-wide text-slate-500 hover:text-sky-700">
                   {mapSection.name}
                 </button>
                 {sectionLayout.seatPositions ? (
@@ -118,30 +174,75 @@ function SpatialFloorMap({ floor, assignments, selectedSeats, onToggle, onDragSt
  */
 function VenueCreator({ onCreate, onClose }) {
   const [name, setName] = useState('');
+  const [spaceType, setSpaceType] = useState('multicancha');
+  const [widthMeters, setWidthMeters] = useState(20);
+  const [lengthMeters, setLengthMeters] = useState(36);
   const [rows, setRows] = useState(8);
-  const [seatsPerRow, setSeatsPerRow] = useState(10);
+  const [seatsPerRow, setSeatsPerRow] = useState(12);
   const [rowLabelStyle, setRowLabelStyle] = useState('letters');
-  const [sectionName, setSectionName] = useState('Sector general');
+  const [sectionName, setSectionName] = useState('Sillas');
   const [stageLabel, setStageLabel] = useState('Escenario');
   const [stagePosition, setStagePosition] = useState('top');
+  const [chairPosition, setChairPosition] = useState('center');
+  const [verticalAisles, setVerticalAisles] = useState(1);
+  const [horizontalAisles, setHorizontalAisles] = useState(0);
+  const [aisleWidthMeters, setAisleWidthMeters] = useState(1.2);
+  const [showCourt, setShowCourt] = useState(true);
+  const [showTables, setShowTables] = useState(false);
+  const [error, setError] = useState('');
+  const changeType = (id) => {
+    const selected = SCHOOL_SPACE_TYPES.find((item) => item.id === id);
+    if (!selected) return;
+    setSpaceType(id);
+    setWidthMeters(selected.width);
+    setLengthMeters(selected.length);
+    setRows(selected.rows);
+    setSeatsPerRow(selected.seatsPerRow);
+    setVerticalAisles(selected.seatsPerRow >= 6 ? 1 : 0);
+    setHorizontalAisles(0);
+    setStagePosition(selected.stage);
+    setShowCourt(id === 'multicancha');
+    setShowTables(id === 'casino' || id === 'comedor');
+    setError('');
+  };
   const previewRows = Math.min(8, Math.max(1, Number(rows) || 1));
   const previewColumns = Math.min(12, Math.max(1, Number(seatsPerRow) || 1));
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/70 p-4" role="dialog" aria-modal="true" aria-labelledby="venue-title">
-      <form className="my-6 w-full max-w-4xl space-y-5 rounded-2xl bg-white p-6 shadow-2xl" onSubmit={(event) => {
+      <form className="my-6 w-full max-w-5xl space-y-5 rounded-2xl bg-white p-6 shadow-2xl" onSubmit={(event) => {
         event.preventDefault();
         if (name.trim().length < 2) return;
-        onCreate(createVisualVenue({ name, rows, seatsPerRow, rowLabelStyle, sectionName, stageLabel, stagePosition }));
+        try {
+          setError('');
+          onCreate(createSchoolVenue({ name, spaceType, widthMeters, lengthMeters, rows, seatsPerRow,
+            rowLabelStyle, sectionName, stageLabel, stagePosition, chairPosition, showCourt, showTables,
+            verticalAisles, horizontalAisles, aisleWidthMeters }));
+        } catch (createError) {
+          setError(createError.message);
+        }
       }}>
         <div className="flex items-start justify-between gap-4">
-          <div><h2 id="venue-title" className="text-xl font-black text-slate-900">Nuevo establecimiento</h2><p className="text-xs text-slate-500">Crea un plano inicial que después podrás asignar a cualquier evento.</p></div>
+          <div><h2 id="venue-title" className="text-xl font-black text-slate-900">Nuevo recinto escolar</h2><p className="text-xs text-slate-500">1. Elige un espacio · 2. Indica sus medidas · 3. Distribuye sillas y elementos. Luego podrás asignar los asientos a cursos y familias.</p></div>
           <button type="button" onClick={onClose} aria-label="Cerrar"><X className="h-5 w-5 text-slate-500" /></button>
         </div>
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.9fr)]">
         <div className="space-y-4">
-        <label className="block text-xs font-bold text-slate-700">Nombre del recinto
-          <input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="Ej. Gimnasio municipal" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+        <label className="block text-xs font-bold text-slate-700">Tipo de espacio
+          <select value={spaceType} onChange={(event) => changeType(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
+            {SCHOOL_SPACE_TYPES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+          </select>
         </label>
+        <label className="block text-xs font-bold text-slate-700">Nombre del recinto
+          <input autoFocus required minLength={2} value={name} onChange={(event) => setName(event.target.value)} placeholder="Ej. Multicancha principal" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+        </label>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="text-xs font-bold text-slate-700">Ancho (metros)
+            <input type="number" min="5" max="150" step="0.1" required value={widthMeters} onChange={(event) => setWidthMeters(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+          </label>
+          <label className="text-xs font-bold text-slate-700">Largo (metros)
+            <input type="number" min="5" max="150" step="0.1" required value={lengthMeters} onChange={(event) => setLengthMeters(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+          </label>
+        </div>
         <label className="block text-xs font-bold text-slate-700">Nombre del sector
           <input value={sectionName} onChange={(event) => setSectionName(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
         </label>
@@ -164,20 +265,55 @@ function VenueCreator({ onCreate, onClose }) {
         <label className="block text-xs font-bold text-slate-700">Texto del escenario
           <input value={stageLabel} onChange={(event) => setStageLabel(event.target.value)} disabled={stagePosition === 'none'} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm disabled:bg-slate-100" />
         </label>
+        <label className="block text-xs font-bold text-slate-700">Ubicación del bloque de sillas
+          <select value={chairPosition} onChange={(event) => setChairPosition(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
+            {CHAIR_POSITIONS.map((position) => <option key={position} value={position}>{position === 'center' ? 'Centro' : position === 'top' ? 'Cerca de arriba' : position === 'bottom' ? 'Cerca de abajo' : position === 'left' ? 'A la izquierda' : 'A la derecha'}</option>)}
+          </select>
+        </label>
+        <div className="flex flex-wrap gap-4 rounded-xl bg-slate-50 p-3 text-xs font-bold text-slate-700">
+          <label className="flex items-center gap-2"><input type="checkbox" checked={showCourt} onChange={(event) => setShowCourt(event.target.checked)} /> Dibujar multicancha</label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={showTables} onChange={(event) => setShowTables(event.target.checked)} /> Área de mesas</label>
+        </div>
+        <fieldset className="rounded-xl border border-sky-200 bg-sky-50 p-3">
+          <legend className="px-1 text-xs font-black text-sky-950">Pasillos entre las sillas</legend>
+          <p className="mb-3 text-[11px] text-sky-800">Se reparten entre columnas o filas. Después puedes moverlos en el plano.</p>
+          <div className="grid grid-cols-3 gap-2">
+            <label className="text-[11px] font-bold text-slate-700">Entre columnas
+              <input type="number" min="0" max="4" value={verticalAisles} onChange={(event) => setVerticalAisles(event.target.value)} className="mt-1 w-full rounded-lg border border-sky-200 p-2 text-sm" />
+            </label>
+            <label className="text-[11px] font-bold text-slate-700">Entre filas
+              <input type="number" min="0" max="3" value={horizontalAisles} onChange={(event) => setHorizontalAisles(event.target.value)} className="mt-1 w-full rounded-lg border border-sky-200 p-2 text-sm" />
+            </label>
+            <label className="text-[11px] font-bold text-slate-700">Ancho (m)
+              <input type="number" min="0.8" max="4" step="0.1" value={aisleWidthMeters} onChange={(event) => setAisleWidthMeters(event.target.value)} className="mt-1 w-full rounded-lg border border-sky-200 p-2 text-sm" />
+            </label>
+          </div>
+        </fieldset>
+        {error && <p role="alert" className="rounded-lg bg-rose-50 p-2 text-xs font-bold text-rose-800">{error}</p>}
         <button type="submit" disabled={name.trim().length < 2} className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 py-2.5 text-sm font-black text-white disabled:bg-slate-300"><Plus className="h-4 w-4" />Crear establecimiento</button>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
           <p className="mb-3 text-xs font-black uppercase tracking-wider text-slate-500">Previsualización</p>
-          <div className={`flex min-h-[220px] gap-3 rounded-xl border border-slate-200 bg-white p-4 ${stagePosition === 'left' || stagePosition === 'right' ? 'flex-row items-center' : 'flex-col'}`}>
+          <div className={`flex min-h-[220px] gap-3 rounded-xl border border-slate-200 ${showCourt ? 'bg-emerald-50' : 'bg-white'} p-4 ${stagePosition === 'left' || stagePosition === 'right' ? 'flex-row items-center' : 'flex-col'}`}>
             {stagePosition === 'top' && <div className="rounded-lg bg-slate-800 py-2 text-center text-[10px] font-black uppercase tracking-widest text-white">{stageLabel || 'Escenario'}</div>}
             {stagePosition === 'left' && <div className="flex w-12 items-center justify-center rounded-lg bg-slate-800 text-center text-[9px] font-black uppercase text-white [writing-mode:vertical-rl]">{stageLabel || 'Escenario'}</div>}
-            <div className="grid flex-1 gap-1.5 overflow-hidden" style={{ gridTemplateColumns: `repeat(${previewColumns}, minmax(0, 1fr))` }}>
-              {Array.from({ length: previewRows * previewColumns }, (_, index) => <span key={index} className="aspect-square rounded-t-md bg-sky-500" />)}
+            {showTables && <div className="flex w-12 flex-col justify-around gap-2"><span className="rounded-lg bg-amber-200 p-2 text-center text-[8px] font-bold">Mesa</span><span className="rounded-lg bg-amber-200 p-2 text-center text-[8px] font-bold">Mesa</span></div>}
+            <div className="flex flex-1 flex-col justify-center gap-1.5 overflow-hidden rounded-lg border-2 border-dashed border-emerald-200 p-2">
+              {Array.from({ length: previewRows }, (_, row) => <React.Fragment key={row}>
+                <div className="flex justify-center gap-1">
+                  {Array.from({ length: previewColumns }, (_, column) => <React.Fragment key={column}>
+                    <span className="h-3 min-w-0 flex-1 rounded-t-sm bg-sky-500" />
+                    {getEvenAisleBreaks(previewColumns, Math.min(4, Math.max(0, Number(verticalAisles) || 0))).includes(column + 1) && <span className="w-3 shrink-0 rounded bg-amber-100" title="Pasillo" />}
+                  </React.Fragment>)}
+                </div>
+                {getEvenAisleBreaks(previewRows, Math.min(3, Math.max(0, Number(horizontalAisles) || 0))).includes(row + 1) && <div className="h-3 rounded bg-amber-100" title="Pasillo entre filas" />}
+              </React.Fragment>)}
             </div>
             {stagePosition === 'right' && <div className="flex w-12 items-center justify-center rounded-lg bg-slate-800 text-center text-[9px] font-black uppercase text-white [writing-mode:vertical-rl]">{stageLabel || 'Escenario'}</div>}
             {stagePosition === 'bottom' && <div className="rounded-lg bg-slate-800 py-2 text-center text-[10px] font-black uppercase tracking-widest text-white">{stageLabel || 'Escenario'}</div>}
           </div>
-          <p className="mt-3 text-xs font-semibold text-slate-500">{rows} filas × {seatsPerRow} columnas · {Math.max(1, Number(rows) || 1) * Math.max(1, Number(seatsPerRow) || 1)} asientos</p>
+          <p className="mt-3 text-xs font-semibold text-slate-500">{widthMeters} × {lengthMeters} m · {rows} filas × {seatsPerRow} sillas · {Math.max(1, Number(rows) || 1) * Math.max(1, Number(seatsPerRow) || 1)} asientos · {verticalAisles} pasillo(s) verticales y {horizontalAisles} transversales</p>
+          <p className="mt-1 text-[11px] text-slate-500">Vista orientativa. Las sillas se distribuyen dentro del espacio medido; puedes asignarlas por curso en el plano final.</p>
         </div>
         </div>
       </form>
@@ -189,7 +325,7 @@ function VenueCreator({ onCreate, onClose }) {
  * @param {object} props Datos del evento, nómina y plano.
  * @returns {JSX.Element} Gestor de asientos.
  */
-export default function SeatingManager({ organization, event, students, venues, seatPlan, onSaveVenue, onSavePlan }) {
+export default function SeatingManager({ organization, event, students, venues, seatPlan, onSaveVenue, onSavePlan, onFindVenueUsage, onDeleteVenue }) {
   const [selectedSeats, setSelectedSeats] = useState([]);
   const [floorId, setFloorId] = useState('');
   const [sectionId, setSectionId] = useState('');
@@ -201,11 +337,17 @@ export default function SeatingManager({ organization, event, students, venues, 
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [showCreator, setShowCreator] = useState(false);
+  const [editingLayout, setEditingLayout] = useState(false);
+  const [draftVenue, setDraftVenue] = useState(null);
   const [labelScope, setLabelScope] = useState('all');
   const [generatingLabels, setGeneratingLabels] = useState(false);
   const dragSelection = useRef({ active: false, select: true, visited: new Set() });
+  const draftVenueRef = useRef(null);
+  const mapPanelRef = useRef(null);
+  const autoOpenEditorRef = useRef(null);
 
-  const venue = useMemo(() => venues.find((item) => item.id === seatPlan?.venueId) || null, [venues, seatPlan?.venueId]);
+  const storedVenue = useMemo(() => venues.find((item) => item.id === seatPlan?.venueId) || null, [venues, seatPlan?.venueId]);
+  const venue = draftVenue?.id === storedVenue?.id ? draftVenue : storedVenue;
   const owners = useMemo(() => buildSeatOwners(students), [students]);
   const courses = useMemo(() => [...new Set(students.map((student) => student.course).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')), [students]);
   const floor = venue?.floors.find((item) => item.id === floorId) || venue?.floors[0] || null;
@@ -234,6 +376,58 @@ export default function SeatingManager({ organization, event, students, venues, 
     setSectionId((current) => nextFloor?.sections.some((item) => item.id === current) ? current : nextFloor?.sections[0]?.id || '');
     setSelectedSeats([]);
   }, [venue?.id]);
+
+  useEffect(() => {
+    draftVenueRef.current = null;
+    setDraftVenue(null);
+    setEditingLayout(autoOpenEditorRef.current === storedVenue?.id);
+    autoOpenEditorRef.current = null;
+  }, [storedVenue?.id]);
+
+  const openLayoutEditor = () => {
+    setEditingLayout(true);
+    setSelectedSeats([]);
+    requestAnimationFrame(() => mapPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
+
+  /** Previsualiza una posición y guarda el recinto al terminar el arrastre. */
+  const handleMoveElement = async (landmarkId, x, y, finished) => {
+    try {
+      let next;
+      try {
+        next = moveVenueElement(draftVenueRef.current || storedVenue, floor.id, landmarkId, x, y);
+      } catch (moveError) {
+        if (!finished || !draftVenueRef.current) throw moveError;
+        next = draftVenueRef.current;
+      }
+      draftVenueRef.current = next;
+      setDraftVenue(next);
+      if (finished) {
+        await onSaveVenue(next);
+        setMessage('Distribución guardada. Los asientos mantienen sus códigos y asignaciones.');
+      }
+    } catch (error) {
+      if (finished) {
+        draftVenueRef.current = null;
+        setDraftVenue(null);
+        setMessage(error.message || 'No fue posible mover el elemento.');
+      }
+    }
+  };
+
+  const handleAddElement = async (type, x, y) => {
+    try {
+      const next = addVenueElement(draftVenueRef.current || storedVenue, floor.id, type, x, y);
+      draftVenueRef.current = next;
+      setDraftVenue(next);
+      await onSaveVenue(next);
+      setMessage('Elemento agregado y distribución guardada.');
+    } catch (error) {
+      draftVenueRef.current = null;
+      setDraftVenue(null);
+      setMessage(error.message || 'No fue posible agregar el elemento.');
+    }
+  };
 
   useEffect(() => {
     if (!floor) return;
@@ -298,11 +492,38 @@ export default function SeatingManager({ organization, event, students, venues, 
     setSaving(true);
     try {
       const stored = await onSaveVenue(newVenue);
+      if (stored.templateKey === 'school-space') autoOpenEditorRef.current = stored.id;
       setShowCreator(false);
       await onSavePlan(createEmptySeatPlan(event.id, stored));
-      setMessage(`Establecimiento “${stored.name}” creado y seleccionado.`);
+      setMessage(`Establecimiento “${stored.name}” creado y seleccionado. Ya puedes arrastrar elementos en el maquetador.`);
     } catch (error) {
       setMessage(error?.message || 'No fue posible crear el establecimiento.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** Elimina el recinto seleccionado si ningún evento conserva asignaciones o referencias. */
+  const handleDeleteVenue = async () => {
+    if (!venue || saving) return;
+    setSaving(true);
+    try {
+      const usage = await onFindVenueUsage(venue.id);
+      const otherEvents = usage.filter((item) => item.id !== event.id);
+      if (otherEvents.length) {
+        setMessage(`No se puede eliminar “${venue.name}”: lo usan ${otherEvents.map((item) => item.name).join(', ')}. Desvincúlalo primero de esos eventos.`);
+        return;
+      }
+      if (seatPlan.venueId === venue.id && Object.keys(seatPlan.assignments || {}).length) {
+        setMessage('Este evento tiene asientos asignados. Libera las asignaciones antes de eliminar el recinto.');
+        return;
+      }
+      if (!window.confirm(`¿Eliminar definitivamente el recinto “${venue.name}”? Esta acción no se puede deshacer.`)) return;
+      if (seatPlan.venueId === venue.id) await onSavePlan(createEmptySeatPlan(event.id));
+      await onDeleteVenue(venue.id);
+      setMessage(`Recinto “${venue.name}” eliminado.`);
+    } catch (error) {
+      setMessage(error?.message || 'No fue posible eliminar el recinto.');
     } finally {
       setSaving(false);
     }
@@ -429,7 +650,7 @@ export default function SeatingManager({ organization, event, students, venues, 
           <p className="mx-auto mt-2 max-w-xl text-sm text-slate-600">El recinto es opcional. Puedes operar este evento normalmente sin plano, o guardar varios establecimientos para reutilizarlos cuando necesites asignar asientos.</p>
           <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
             <button onClick={addCcbb} disabled={saving} className="flex items-center justify-center gap-2 rounded-xl bg-sky-600 px-5 py-3 text-sm font-black text-white"><Layers3 className="h-4 w-4" />Usar plano CCBB 2026</button>
-            <button onClick={() => setShowCreator(true)} className="flex items-center justify-center gap-2 rounded-xl border border-slate-300 px-5 py-3 text-sm font-black text-slate-700"><Plus className="h-4 w-4" />Crear otro establecimiento</button>
+            <button onClick={() => setShowCreator(true)} className="flex items-center justify-center gap-2 rounded-xl border border-slate-300 px-5 py-3 text-sm font-black text-slate-700"><Plus className="h-4 w-4" />Crear recinto con maquetador</button>
           </div>
           {message && <p role="status" className="mt-4 text-sm font-bold text-sky-700">{message}</p>}
         </div>
@@ -449,10 +670,13 @@ export default function SeatingManager({ organization, event, students, venues, 
           </select>
           {!venues.some((item) => item.templateKey === 'ccbb-2026') && <button onClick={addCcbb} className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-black text-sky-800">Agregar CCBB</button>}
           <button onClick={() => setShowCreator(true)} className="flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-black text-slate-700"><Plus className="h-4 w-4" />Otro recinto</button>
+          {venue?.templateKey === 'school-space' && <button type="button" onClick={openLayoutEditor} className="flex items-center gap-1 rounded-xl bg-amber-500 px-3 py-2 text-xs font-black text-white shadow-sm"><MousePointer2 className="h-4 w-4" />Maquetador · arrastrar y soltar</button>}
+          {venue && <button type="button" onClick={handleDeleteVenue} disabled={saving} className="flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-black text-rose-800 disabled:opacity-50"><Trash2 className="h-4 w-4" />Eliminar recinto</button>}
         </div>
       </header>
 
-      {!venue ? <div className="rounded-2xl border border-sky-200 bg-sky-50 p-5 text-sm text-sky-950"><p className="font-black">Este evento funciona sin recinto.</p><p className="mt-1 text-xs font-medium text-sky-800">La asistencia, los QR, los cupos y las puertas continúan disponibles. Selecciona un establecimiento arriba solamente si deseas administrar asientos.</p></div> : <>
+      {!venue ? <div className="rounded-2xl border border-sky-200 bg-sky-50 p-5 text-sm text-sky-950"><p className="font-black">Este evento funciona sin recinto.</p><p className="mt-1 text-xs font-medium text-sky-800">La asistencia, los QR, los cupos y las puertas continúan disponibles. Selecciona un establecimiento arriba solamente si deseas administrar asientos.</p>{message && <p role="status" className="mt-3 font-bold text-sky-800">{message}</p>}</div> : <>
+        {venue.templateKey !== 'school-space' && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950"><p className="font-black">¿Buscas el maquetador con arrastrar y soltar?</p><p className="mt-1">Está disponible en los recintos escolares nuevos. Crea uno con “Otro recinto” y, al guardarlo, se abrirá el editor del plano.</p><button type="button" onClick={() => setShowCreator(true)} className="mt-2 rounded-lg bg-amber-500 px-3 py-2 font-black text-white">Crear recinto con maquetador</button></div>}
         <section className="grid grid-cols-2 gap-3 md:grid-cols-5">
           {[['Total', stats.total], ['Disponibles', stats.available], ['Con curso', stats.assigned], ['Con familia/alumno', stats.withOwner], ['Cursos', stats.courses]].map(([label, value]) => <div key={label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-[10px] font-black uppercase tracking-wider text-slate-500">{label}</p><p className="mt-1 text-2xl font-black text-slate-900">{value}</p></div>)}
         </section>
@@ -502,7 +726,7 @@ export default function SeatingManager({ organization, event, students, venues, 
             {message && <p role="status" className="text-xs font-bold text-sky-700">{message}</p>}
           </aside>
 
-          <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+          <section ref={mapPanelRef} className="min-w-0 scroll-mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap gap-2">{venue.floors.map((item) => <button key={item.id} onClick={() => setFloorId(item.id)} className={`rounded-xl px-4 py-2 text-xs font-black ${floor?.id === item.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}`}>{item.name}</button>)}</div>
               {floor?.layout && <label className="flex items-center gap-2 text-xs font-bold text-slate-600">Zoom<select value={zoom} onChange={(change) => setZoom(Number(change.target.value))} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5"><option value="0.5">50%</option><option value="0.65">65%</option><option value="0.75">75%</option><option value="0.9">90%</option><option value="1">100%</option></select></label>}
@@ -510,8 +734,20 @@ export default function SeatingManager({ organization, event, students, venues, 
             <div className="mb-5 flex gap-2 overflow-x-auto pb-1">{floor?.sections.map((item) => <button key={item.id} title={floor.layout ? 'Seleccionar todos los asientos del bloque' : 'Mostrar bloque'} onClick={() => { setSectionId(item.id); setSelectedSeats(floor.layout ? item.seats.map((seat) => seat.id) : []); }} className={`whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-bold ${section?.id === item.id ? 'border-sky-500 bg-sky-50 text-sky-800' : 'border-slate-200 text-slate-600'}`}>{item.name}</button>)}</div>
             {floor?.layout ? (
               <>
-                <div className="mb-3 flex items-center justify-between gap-4"><div><h2 className="font-black text-slate-900">{floor.name}</h2><p className="text-xs text-slate-500">Plano completo · {floorSeats.length} asientos · seleccionados {selectedSeats.length}</p></div><button onClick={() => setSelectedSeats([])} className="text-xs font-black text-sky-700">Limpiar selección</button></div>
-                <SpatialFloorMap floor={floor} assignments={seatPlan.assignments} selectedSeats={selectedSeats} onToggle={toggleSeat} onDragStart={startSeatDrag} onDragEnter={continueSeatDrag} onSelectSection={(item) => { setSectionId(item.id); setSelectedSeats(item.seats.map((seat) => seat.id)); }} zoom={zoom} />
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-4"><div><h2 className="font-black text-slate-900">{floor.name}</h2><p className="text-xs text-slate-500">Plano completo{venue.dimensions ? ` · ${venue.dimensions.widthMeters} × ${venue.dimensions.lengthMeters} m` : ''} · {floorSeats.length} asientos · seleccionados {selectedSeats.length}</p></div><div className="flex items-center gap-3">{venue.templateKey === 'school-space' && <button type="button" onClick={() => { setEditingLayout((current) => !current); setSelectedSeats([]); }} className={`rounded-lg px-3 py-2 text-xs font-black ${editingLayout ? 'bg-amber-500 text-white' : 'bg-amber-50 text-amber-900'}`}>{editingLayout ? 'Terminar edición' : 'Mover elementos'}</button>}<button onClick={() => setSelectedSeats([])} className="text-xs font-black text-sky-700">Limpiar selección</button></div></div>
+                {editingLayout && <div className="mb-3 rounded-xl bg-amber-50 p-3 text-xs font-bold text-amber-900">
+                  <p>Arrastra un elemento al plano para agregarlo. Luego arrástralo para moverlo; los pasillos se ajustan entre sillas o filas. También puedes usar las flechas del teclado.</p>
+                  <div className="mt-2 flex flex-wrap gap-2" aria-label="Elementos para agregar al plano">
+                    {[['stage', 'Escenario'], ['vertical-aisle', 'Pasillo entre sillas'], ['horizontal-aisle', 'Pasillo entre filas']].map(([type, label]) =>
+                      <button key={type} type="button" draggable onDragStart={(event) => event.dataTransfer.setData('application/x-venue-element', type)}
+                        onClick={() => handleAddElement(type, type === 'stage' ? Math.round(floor.layout.width * 0.3) : Math.round(floor.layout.width * 0.5), type === 'stage' ? 10 : Math.round(floor.layout.height * 0.5))}
+                        className="cursor-grab rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs font-black shadow-sm active:cursor-grabbing">
+                        + {label}
+                      </button>)}
+                  </div>
+                  <p className="mt-2 font-normal">En pantallas táctiles, toca un elemento para agregarlo y después muévelo sobre el plano.</p>
+                </div>}
+                <SpatialFloorMap floor={floor} assignments={seatPlan.assignments} selectedSeats={selectedSeats} onToggle={editingLayout ? () => {} : toggleSeat} onDragStart={editingLayout ? undefined : startSeatDrag} onDragEnter={editingLayout ? undefined : continueSeatDrag} onSelectSection={(item) => { if (!editingLayout) { setSectionId(item.id); setSelectedSeats(item.seats.map((seat) => seat.id)); } }} zoom={zoom} editing={editingLayout} onMoveElement={handleMoveElement} onAddElement={handleAddElement} />
               </>
             ) : <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-slate-50 p-4">
               <div className="mb-4 flex items-center justify-between gap-4"><div><h2 className="font-black text-slate-900">{section?.name}</h2><p className="text-xs text-slate-500">{section?.seats.length || 0} asientos · seleccionados {selectedSeats.length}</p></div><button onClick={() => setSelectedSeats(section?.seats.map((seat) => seat.id) || [])} className="text-xs font-black text-sky-700">Seleccionar sector</button></div>

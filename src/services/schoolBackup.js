@@ -3,8 +3,17 @@
  * escuela. La clave HMAC se recibe por operación y nunca se guarda en la app.
  */
 
-import { collection, doc, getDoc, getDocs, setDoc, writeBatch } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, onSnapshot, setDoc, writeBatch } from 'firebase/firestore';
 import { initFirebase } from './firebase.js';
+
+/** Consulta el resultado del último respaldo automático de la escuela. */
+export function subscribeToBackupStatus(organizationId, onUpdate) {
+  const { db } = initFirebase();
+  if (!db || !organizationId) return () => {};
+  return onSnapshot(doc(db, 'organizations', organizationId, 'backupStatus', 'latest'),
+    (snapshot) => onUpdate(snapshot.exists() ? snapshot.data() : null),
+    () => onUpdate(null));
+}
 import { deriveFamilyRecords } from './familyPolicy.js';
 import { buildAnalyticsDocuments, LOG_ANALYTICS_VERSION } from './logAnalytics.js';
 import { createEventEnrollment, createStudentProfile, hydrateEventStudent } from './studentDirectoryPolicy.js';

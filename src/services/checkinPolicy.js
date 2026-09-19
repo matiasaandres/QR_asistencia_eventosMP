@@ -107,7 +107,7 @@ export function createMovementPlan({ student, count, movementType = 'ENTRY', doo
 }
 
 /**
- * Asegura las puertas requeridas y elimina duplicados conservando el orden.
+ * Conserva los accesos configurados y elimina duplicados sin restaurar los eliminados.
  * @param {object} eventData Evento que se está normalizando.
  * @param {object} fallbackEvent Evento alternativo si no hay datos válidos.
  * @returns {object} Evento con la lista de puertas completa.
@@ -122,7 +122,7 @@ export function ensureRequiredDoors(eventData, fallbackEvent = {}) {
 
   return {
     ...baseEvent,
-    doors: Array.from(new Set([...currentDoors, ...REQUIRED_DOORS]))
+    doors: Array.from(new Set(currentDoors.length ? currentDoors : (fallbackEvent.doors || REQUIRED_DOORS)))
   };
 }
 

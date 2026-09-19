@@ -3,7 +3,7 @@
  * administrativas autorizadas.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   History, 
   Search, 
@@ -38,6 +38,28 @@ export default function HistoryLog({
   const [deletingLogId, setDeletingLogId] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
+  const [completeLogs, setCompleteLogs] = useState(null);
+  const [searchingAll, setSearchingAll] = useState(false);
+  const [searchError, setSearchError] = useState('');
+
+  useEffect(() => {
+    setCompleteLogs(null);
+    setSearchTerm('');
+    setSelectedDoor('ALL');
+  }, [organization?.id, event?.id]);
+
+  const searchEntireHistory = async () => {
+    if (!onFetchAllLogs || searchingAll) return;
+    setSearchingAll(true);
+    setSearchError('');
+    try {
+      setCompleteLogs(await onFetchAllLogs());
+    } catch (error) {
+      setSearchError(error.message || 'No fue posible consultar todo el historial.');
+    } finally {
+      setSearchingAll(false);
+    }
+  };
 
   /** Exporta la bitácora completa a una planilla.
    * @returns {Promise<void>}
@@ -77,7 +99,8 @@ export default function HistoryLog({
     }
   };
 
-  const filteredLogs = logs.filter((log) => {
+  const visibleLogs = completeLogs ? [...new Map([...completeLogs, ...logs].map((log) => [log.id, log])).values()] : logs;
+  const filteredLogs = visibleLogs.filter((log) => {
     const term = searchTerm.toLowerCase();
     const matchesSearch = 
       !term ||
@@ -93,7 +116,7 @@ export default function HistoryLog({
     return matchesSearch && matchesDoor;
   });
 
-  const doors = Array.from(new Set(logs.map((l) => l.doorName).filter(Boolean)));
+  const doors = Array.from(new Set(visibleLogs.map((l) => l.doorName).filter(Boolean)));
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -119,6 +142,7 @@ export default function HistoryLog({
         </button>
       </div>
       {exportError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-700">{exportError}</p>}
+      {searchError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-700">{searchError}</p>}
 
       {/* Filter and Search */}
       <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex flex-col sm:flex-row gap-3">
@@ -146,6 +170,7 @@ export default function HistoryLog({
           </select>
         )}
       </div>
+      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600"><span>{completeLogs ? 'Búsqueda en todo el historial consultado' : `Búsqueda en ${logs.length} movimientos cargados`}</span>{!completeLogs && onFetchAllLogs && <button type="button" disabled={searchingAll} onClick={searchEntireHistory} className="rounded-lg bg-sky-100 px-3 py-2 font-bold text-sky-900 disabled:opacity-50">{searchingAll ? 'Consultando historial…' : 'Buscar en todo el historial'}</button>}</div>
 
       {/* Table of logs */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
@@ -223,7 +248,7 @@ export default function HistoryLog({
           </table>
         </div>
         <div className="flex flex-col items-center gap-2 border-t border-slate-100 p-4">
-          <p className="text-xs font-semibold text-slate-500">{logs.length.toLocaleString('es-CL')} movimientos cargados</p>
+          <p className="text-xs font-semibold text-slate-500">{visibleLogs.length.toLocaleString('es-CL')} movimientos consultados</p>
           {hasMore && onLoadMore && <button
             type="button"
             onClick={onLoadMore}

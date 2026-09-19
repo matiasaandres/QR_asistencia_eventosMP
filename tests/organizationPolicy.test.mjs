@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canManageOrganization, canOperateAccess, createOrganizationId, getOrganizationPlanDetails, normalizeOrganization, ORGANIZATION_PLANS } from '../src/services/organizationPolicy.js';
+import { canManageOrganization, canOperateAccess, createOrganizationId, getOrganizationPlanDetails, isPlatformAdmin, normalizeOrganization, ORGANIZATION_PLANS } from '../src/services/organizationPolicy.js';
 
 test('crea identificadores estables y seguros para cada escuela', () => {
   assert.equal(createOrganizationId('Colegio Ñuñoa Norte'), 'colegio-nunoa-norte');
@@ -32,4 +32,11 @@ test('separa administración, operación y consulta', () => {
   assert.equal(canOperateAccess('admin'), true);
   assert.equal(canOperateAccess('operator'), true);
   assert.equal(canOperateAccess('viewer'), false);
+});
+
+test('la cuenta maestra requiere un claim firmado y no depende del correo', () => {
+  assert.equal(isPlatformAdmin({ email: 'matias.andres.mh@gmail.com' }), false);
+  assert.equal(isPlatformAdmin({ customClaims: { platformAdmin: true } }), true);
+  assert.equal(isPlatformAdmin({ claims: { role: 'master_admin' } }), true);
+  assert.equal(isPlatformAdmin({ role: 'master_admin' }), false);
 });

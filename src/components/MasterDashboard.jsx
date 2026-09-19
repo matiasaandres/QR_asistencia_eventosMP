@@ -21,8 +21,10 @@ const PLAN_STYLES = {
  * @param {object} props Organizaciones, usuario y acciones maestras.
  * @returns {JSX.Element} Panel maestro.
  */
-export default function MasterDashboard({ organizations, user, onCreate, onAssignAccount, onStatusChange, onOpenSchool, onMigrateLegacy, onImportReport, onRestoreStudentStates, onLogout }) {
+export default function MasterDashboard({ organizations, user, onCreate, onRename, onAssignAccount, onStatusChange, onOpenSchool, onMigrateLegacy, onImportReport, onRestoreStudentStates, onLogout }) {
   const [schoolName, setSchoolName] = useState('');
+  const [renamingSchool, setRenamingSchool] = useState('');
+  const [renamedSchoolName, setRenamedSchoolName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
   const [temporaryPassword, setTemporaryPassword] = useState('');
   const [plan, setPlan] = useState('pilot');
@@ -63,6 +65,18 @@ export default function MasterDashboard({ organizations, user, onCreate, onAssig
       setError(creationError.message || 'No fue posible crear la escuela.');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleRename = async (submitEvent, organization) => {
+    submitEvent.preventDefault();
+    setError('');
+    try {
+      await onRename({ ...organization, name: renamedSchoolName });
+      setRenamingSchool('');
+      setMessage('Nombre de la escuela actualizado.');
+    } catch (renameError) {
+      setError(renameError.message || 'No fue posible cambiar el nombre de la escuela.');
     }
   };
 
@@ -276,6 +290,7 @@ export default function MasterDashboard({ organizations, user, onCreate, onAssig
                   </div>
                   <div className="flex min-w-0 flex-wrap gap-2 sm:col-span-3 sm:pl-14">
                   <button type="button" onClick={() => onOpenSchool(organization.id)} className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white"><ExternalLink className="h-3.5 w-3.5" /> Abrir gestión</button>
+                  <button type="button" onClick={() => { setRenamingSchool(organization.id); setRenamedSchoolName(organization.name); setError(''); }} className="rounded-lg bg-sky-100 px-3 py-2 text-xs font-bold text-sky-900">Cambiar nombre</button>
                   <button type="button" disabled={Boolean(backingUpSchool)} onClick={() => handleBackup(organization)} className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-3 py-2 text-xs font-bold text-emerald-900 disabled:cursor-wait disabled:opacity-60"><Download className="h-3.5 w-3.5" /> {backingUpSchool === organization.id ? 'Preparando…' : 'Descargar respaldo'}</button>
                   <label className={`inline-flex items-center gap-1 rounded-lg bg-violet-100 px-3 py-2 text-xs font-bold text-violet-900 ${restoringSchool ? 'cursor-wait opacity-60' : 'cursor-pointer'}`}><Upload className="h-3.5 w-3.5" /> {restoringSchool === organization.id ? 'Restaurando…' : 'Subir respaldo'}<input type="file" accept="application/json,.json" className="sr-only" disabled={Boolean(restoringSchool)} onChange={(event) => handleBackupRestore(event, organization)} /></label>
                   {organization.id === 'colegio-mundopalabra' && <button type="button" disabled={Boolean(migratingSchool)} onClick={() => handleMigration(organization)} className="rounded-lg bg-amber-100 px-3 py-2 text-xs font-bold text-amber-900 disabled:opacity-60">{migratingSchool === organization.id ? 'Recuperando…' : 'Recuperar alumnos anteriores'}</button>}
@@ -284,6 +299,7 @@ export default function MasterDashboard({ organizations, user, onCreate, onAssig
                   <button type="button" onClick={() => onStatusChange(organization.id, organization.status === 'active' ? 'suspended' : 'active')} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700">{organization.status === 'active' ? 'Suspender' : 'Reactivar'}</button>
                   </div>
                 </div>
+                {renamingSchool === organization.id && <form onSubmit={(event) => handleRename(event, organization)} className="mt-3 flex flex-wrap gap-2 sm:pl-14"><input aria-label={`Nuevo nombre de ${organization.name}`} required minLength={2} maxLength={100} value={renamedSchoolName} onChange={(event) => setRenamedSchoolName(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-sky-200 px-3 py-2 text-sm" /><button className="rounded-lg bg-sky-600 px-3 py-2 text-xs font-bold text-white">Guardar</button><button type="button" onClick={() => setRenamingSchool('')} className="rounded-lg px-3 py-2 text-xs font-bold text-slate-600">Cancelar</button></form>}
                 {!organization.contactEmail && <form onSubmit={(event) => handleAccountAssignment(event, organization)} className="mt-4 grid gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end"><label className="text-xs font-bold text-slate-700">Correo de la escuela<input required type="email" value={accountEmail} onChange={(event) => setAccountEmail(event.target.value)} className="mt-1 w-full rounded-lg border border-indigo-200 bg-white px-3 py-2" /></label><label className="text-xs font-bold text-slate-700">Contraseña inicial<input required type="password" minLength="6" value={accountPassword} onChange={(event) => setAccountPassword(event.target.value)} className="mt-1 w-full rounded-lg border border-indigo-200 bg-white px-3 py-2" /></label><button disabled={Boolean(assigningSchool)} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-60">{assigningSchool === organization.id ? 'Asignando…' : 'Asignar cuenta escolar'}</button></form>}
               </article>;
             })}

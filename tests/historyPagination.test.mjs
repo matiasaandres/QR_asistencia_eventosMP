@@ -30,3 +30,8 @@ test('comprueba el conteo antes de reconstruir toda la analítica', () => {
   assert.match(storage, /getCountFromServer\(eventLogs/);
   assert.match(storage, /currentMeta\.sourceLogCount === logCountSnapshot\.data\(\)\.count/);
 });
+
+test('una corrección del historial fuerza la reconstrucción aunque el conteo coincida', () => {
+  assert.match(storage, /if \(!force && currentMeta\?\.version/);
+  assert.match(storage, /ensureEventAnalytics\(organizationId, eventId, \{ force: true \}\)/);
+});

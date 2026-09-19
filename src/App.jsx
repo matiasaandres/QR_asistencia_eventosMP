@@ -18,6 +18,9 @@ import EventsManager from './components/EventsManager';
 import MembersManager from './components/MembersManager';
 import MasterDashboard from './components/MasterDashboard';
 import OperationalCenter from './components/OperationalCenter';
+import AccessManager from './components/AccessManager';
+import GuardianPortal from './components/GuardianPortal';
+import { issueGuardianCode } from './services/guardianPortal.js';
 import FamiliesCenter from './components/FamiliesCenter';
 import SeatingManager from './components/SeatingManager';
 import { sounds } from './services/sound';
@@ -40,15 +43,16 @@ import {
 import { getCapacityState } from './services/checkinPolicy';
 import { eventAllowsAccess, getEffectiveEventStatus } from './services/eventPolicy';
 import {
-  getCurrentEvent, saveCurrentEvent, subscribeToEvents, createEvent, updateEvent,
+  getCurrentEvent, saveCurrentEvent, subscribeToEvents, createEvent, updateEvent, updateEventDoors,
   archiveEvent, getCurrentDoor, setCurrentDoor, subscribeToStudents, subscribeToLogs,
   deleteLogEntry, registerCheckIn, saveStudentsList, saveStudentCapacities, saveStudentFamily, deleteStudents,
   resetEventData, migrateLegacyFamilies, migrateStudentDirectory, subscribeToDoorSessions, registerDoorPresence,
-  mergeFamilies, separateFamilyMember, subscribeToFamilyHistory, fetchAllLogs, fetchLogPage,
+  mergeFamilies, separateFamilyMember, subscribeToFamilyHistory, fetchAllLogs, fetchLogPage, pruneStaleDoorSessions,
   subscribeToEventAnalytics, ensureEventAnalytics
 } from './services/storage';
 import { clearSensitiveLocalData } from './services/firebase';
-import { saveSeatPlan, saveVenue, subscribeToSeatPlan, subscribeToVenues } from './services/seating';
+import { getAccessSyncMode } from './services/syncPolicy';
+import { deleteVenue, findVenueUsage, saveSeatPlan, saveVenue, subscribeToSeatPlan, subscribeToVenues } from './services/seating';
 
 /** Muestra el estado de carga inicial de la aplicación.
  * @param {{message?: string}} props Mensaje opcional.
@@ -57,6 +61,8 @@ import { saveSeatPlan, saveVenue, subscribeToSeatPlan, subscribeToVenues } from 
 function LoadingScreen({ message = 'Cargando acceso seguro…' }) {
   return <main className="flex min-h-screen items-center justify-center bg-slate-950 text-sm font-bold text-sky-100">{message}</main>;
 }
+
+const guardianPortalEnabled = import.meta.env.VITE_GUARDIAN_PORTAL_ENABLED === 'true';
 
 /** Compone el estado global, navegación y flujos de acceso.
  * @returns {JSX.Element} Aplicación principal.
@@ -83,7 +89,9 @@ export default function App() {
   const [familyHistory, setFamilyHistory] = useState([]);
   const [venues, setVenues] = useState([]);
   const [seatPlan, setSeatPlan] = useState(null);
-  const [syncMode, setSyncMode] = useState('local');
+  const [eventSync, setEventSync] = useState(null);
+  const [studentSync, setStudentSync] = useState(null);
+  const [logSync, setLogSync] = useState(null);
   const [checkinStudent, setCheckinStudent] = useState(null);
   const [printStudent, setPrintStudent] = useState(null);
   const [showPrinter, setShowPrinter] = useState(false);
@@ -94,7 +102,13 @@ export default function App() {
   const role = isMaster && schoolViewForMaster ? 'admin' : membership?.role || 'viewer';
   const canManage = canManageOrganization(role);
   const canOperate = canOperateAccess(role);
-  const canRegister = canOperate && syncMode !== 'offline' && syncMode !== 'error';
+  const eventKey = organization && event ? `${organization.id}/${event.id}` : '';
+  const syncMode = getAccessSyncMode([
+    eventSync?.organizationId === organization?.id ? eventSync?.mode : null,
+    studentSync?.eventKey === eventKey ? studentSync?.mode : null,
+    logSync?.eventKey === eventKey ? logSync?.mode : null
+  ]);
+  const canRegister = canOperate && syncMode === 'cloud';
 
   useEffect(() => subscribeToAuth((user) => {
     setAuthUser(user);
@@ -143,7 +157,7 @@ export default function App() {
     setCurrentDoorState(getCurrentDoor(organizationId));
     return subscribeToEvents(organizationId, (nextEvents, mode) => {
       setEvents(nextEvents);
-      if (mode) setSyncMode(mode);
+      if (mode) setEventSync({ organizationId, mode });
       setEvent((currentEvent) => {
         const refreshed = nextEvents.find((item) => item.id === currentEvent?.id && !item.archived);
         if (refreshed) return saveCurrentEvent(organizationId, refreshed);
@@ -160,7 +174,7 @@ export default function App() {
     if (!organization || !event) return undefined;
     return subscribeToStudents(organization.id, event.id, (data, mode) => {
       setStudents(data);
-      if (mode) setSyncMode(mode);
+      if (mode) setStudentSync({ eventKey: `${organization.id}/${event.id}`, mode });
     });
   }, [organization, event?.id]);
 
@@ -168,7 +182,6 @@ export default function App() {
     if (!organization) return undefined;
     return subscribeToVenues(organization.id, (data, mode) => {
       setVenues(data);
-      if (mode) setSyncMode(mode);
     });
   }, [organization]);
 
@@ -177,7 +190,6 @@ export default function App() {
     setSeatPlan(null);
     return subscribeToSeatPlan(organization.id, event.id, (data, mode) => {
       setSeatPlan(data);
-      if (mode) setSyncMode(mode);
     });
   }, [organization, event?.id]);
 
@@ -185,6 +197,13 @@ export default function App() {
     if (!organization || !event) return undefined;
     return subscribeToDoorSessions(organization.id, event.id, setDoorSessions);
   }, [organization, event?.id]);
+
+  useEffect(() => {
+    if (!organization?.id || !event?.id || !canManage) return;
+    pruneStaleDoorSessions(organization.id, event.id).catch((error) => {
+      console.warn('No fue posible limpiar sesiones antiguas:', error);
+    });
+  }, [organization?.id, event?.id, canManage]);
 
   useEffect(() => {
     if (!organization || !event || !canManage) return undefined;
@@ -201,6 +220,12 @@ export default function App() {
     const timer = window.setInterval(report, 30000);
     return () => window.clearInterval(timer);
   }, [organization, event?.id, currentDoor, canOperate]);
+
+  useEffect(() => {
+    if (!organization || !event?.doors?.length || event.doors.includes(currentDoor)) return;
+    setCurrentDoorState(event.doors[0]);
+    setCurrentDoor(organization.id, event.doors[0]);
+  }, [organization?.id, event?.id, event?.doors?.join('|'), currentDoor]);
 
   useEffect(() => {
     if (!organization || !event || !canManage) return;
@@ -229,7 +254,7 @@ export default function App() {
         return [...data, ...older];
       });
       if (!allLogsLoadedRef.current) setHasMoreLogs(Boolean(hasMore));
-      if (mode === 'error') setSyncMode('error');
+      if (mode) setLogSync({ eventKey: `${organization.id}/${event.id}`, mode });
     });
   }, [organization, event?.id, membership, isMaster]);
 
@@ -246,7 +271,7 @@ export default function App() {
   }, [organization, event?.id, canManage]);
 
   useEffect(() => {
-    if (!canManage && (activeTab === 'students' || activeTab === 'events' || activeTab === 'members' || activeTab === 'seating')) setActiveTab('dashboard');
+    if (!canManage && (activeTab === 'students' || activeTab === 'events' || activeTab === 'members' || activeTab === 'seating' || activeTab === 'access')) setActiveTab('dashboard');
     if (!canRegister && (activeTab === 'scan' || activeTab === 'search')) setActiveTab('dashboard');
   }, [role, activeTab, canManage, canRegister]);
 
@@ -307,6 +332,12 @@ export default function App() {
     const normalized = await updateEvent(organization.id, updatedEvent);
     if (event?.id === normalized.id) setEvent(normalized);
     return normalized;
+  };
+
+  const handleSaveAccessDoors = async (doors, selectedDoor, renamedFrom) => {
+    const updated = await updateEventDoors(organization.id, event.id, doors, { renamedFrom });
+    if (updated) setEvent(updated);
+    if (!doors.includes(currentDoor)) handleDoorChange(selectedDoor || doors[0]);
   };
 
   /** Guarda la identidad visual de la organización activa.
@@ -429,12 +460,13 @@ export default function App() {
    */
   const handleFetchAllLogs = () => fetchAllLogs(organization.id, event.id);
 
+  if (window.location.pathname === '/guardian') return guardianPortalEnabled ? <GuardianPortal /> : <main className="mx-auto max-w-md p-8 text-center"><h1 className="text-xl font-black">Portal en preparación</h1><p className="mt-3 text-sm">Solicita tu credencial directamente a la escuela.</p></main>;
   if (!authReady) return <LoadingScreen />;
   if (!authUser) return <LoginScreen portal={portal} />;
   if (portal === 'master' && !isMaster) return <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-950 p-6 text-center text-white"><h1 className="text-2xl font-black">Acceso maestro restringido</h1><p className="text-sm text-slate-300">Esta cuenta corresponde a una escuela.</p><button onClick={handleLogout} className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-bold">Volver al ingreso</button></main>;
   if (portal === 'school' && isMaster) return <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-950 p-6 text-center text-white"><h1 className="text-2xl font-black">Usa el acceso maestro</h1><p className="text-sm text-slate-300">La cuenta maestra se administra desde su portal exclusivo.</p><a href="/master" className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-bold">Ir al acceso maestro</a><button onClick={handleLogout} className="text-sm font-bold text-slate-300 underline">Cerrar sesión</button></main>;
   if (!organizationReady) return <LoadingScreen message="Cargando organizaciones…" />;
-  if (isMaster && !schoolViewForMaster) return <MasterDashboard organizations={organizations} user={authUser} onCreate={handleCreateSchool} onAssignAccount={(data) => assignSchoolAdministrator({ ...data, masterUser: authUser })} onStatusChange={updateOrganizationStatus} onOpenSchool={(organizationId) => { handleOrganizationChange(organizationId); setSchoolViewForMaster(true); }} onMigrateLegacy={handleLegacyMigration} onImportReport={(report) => importMundoPalabraReport({ ...report, user: authUser })} onRestoreStudentStates={(organizationId) => restoreMundoPalabraStudentStates({ organizationId, user: authUser })} onLogout={handleLogout} />;
+  if (isMaster && !schoolViewForMaster) return <MasterDashboard organizations={organizations} user={authUser} onCreate={handleCreateSchool} onRename={(school) => updateOrganizationBrand(school.id, { name: school.name, logoUrl: school.logoUrl, primaryColor: school.primaryColor })} onAssignAccount={(data) => assignSchoolAdministrator({ ...data, masterUser: authUser })} onStatusChange={updateOrganizationStatus} onOpenSchool={(organizationId) => { handleOrganizationChange(organizationId); setSchoolViewForMaster(true); }} onMigrateLegacy={handleLegacyMigration} onImportReport={(report) => importMundoPalabraReport({ ...report, user: authUser })} onRestoreStudentStates={(organizationId) => restoreMundoPalabraStudentStates({ organizationId, user: authUser })} onLogout={handleLogout} />;
   if (!organization) return <LoadingScreen message="Tu cuenta no tiene una organización activa." />;
   if ((!membership && !isMaster) || !event) return <LoadingScreen message="Preparando el espacio de la escuela…" />;
 
@@ -453,17 +485,18 @@ export default function App() {
         {activeTab === 'scan' && canRegister && <ScannerModal onScanResult={handleScanResult} onSwitchToManualSearch={() => setActiveTab('search')} currentDoor={currentDoor} />}
         {activeTab === 'search' && canRegister && <ManualSearch students={students} onSelectStudent={setCheckinStudent} onViewQR={(student) => { setPrintStudent(student); setShowPrinter(true); }} />}
         {activeTab === 'dashboard' && <Dashboard event={event} students={students} logs={logs} analytics={logAnalytics} organization={organization} onFetchAllLogs={handleFetchAllLogs} />}
-        {activeTab === 'operations' && <OperationalCenter students={students} logs={logs} doors={doorSessions} />}
+        {activeTab === 'operations' && <OperationalCenter students={students} logs={logs} doors={doorSessions} event={event} />}
+        {activeTab === 'access' && canManage && <AccessManager event={event} currentDoor={currentDoor} sessions={doorSessions} logs={logs} onSaveDoors={handleSaveAccessDoors} onDoorChange={handleDoorChange} />}
         {activeTab === 'families' && canManage && <FamiliesCenter students={students} history={familyHistory} onMerge={(ids) => mergeFamilies(organization.id, event.id, ids, students)} onSplit={(familyId, studentId) => separateFamilyMember(organization.id, event.id, familyId, studentId, students)} />}
-        {activeTab === 'seating' && canManage && seatPlan && <SeatingManager organization={organization} event={event} students={students} venues={venues} seatPlan={seatPlan} onSaveVenue={async (venue) => { const saved = await saveVenue(organization.id, venue); setVenues((current) => [...current.filter((item) => item.id !== saved.id), saved]); return saved; }} onSavePlan={async (plan) => { const saved = await saveSeatPlan(organization.id, event.id, plan); setSeatPlan(saved); return saved; }} />}
-        {activeTab === 'students' && canManage && <StudentsManager students={students} onSaveStudents={(updated) => saveStudentsList(organization.id, event.id, updated)} onSaveCapacities={(updates) => saveStudentCapacities(organization.id, event.id, updates)} onSaveFamily={(studentId, familyId, visibleStudents = students) => saveStudentFamily(organization.id, event.id, studentId, familyId, visibleStudents)} onDeleteStudents={(ids) => deleteStudents(organization.id, event.id, ids)} onOpenCardPrinter={(student) => { setPrintStudent(student); setShowPrinter(true); }} onSelectStudent={setCheckinStudent} />}
+        {activeTab === 'seating' && canManage && seatPlan && <SeatingManager organization={organization} event={event} students={students} venues={venues} seatPlan={seatPlan} onSaveVenue={async (venue) => { const saved = await saveVenue(organization.id, venue); setVenues((current) => [...current.filter((item) => item.id !== saved.id), saved]); return saved; }} onSavePlan={async (plan) => { const saved = await saveSeatPlan(organization.id, event.id, plan); setSeatPlan(saved); return saved; }} onFindVenueUsage={(venueId) => findVenueUsage(organization.id, venueId, events.map((item) => item.id))} onDeleteVenue={async (venueId) => { await deleteVenue(organization.id, venueId, events.map((item) => item.id)); setVenues((current) => current.filter((item) => item.id !== venueId)); }} />}
+        {activeTab === 'students' && canManage && <StudentsManager students={students} onSaveStudents={(updated) => saveStudentsList(organization.id, event.id, updated)} onSaveCapacities={(updates) => saveStudentCapacities(organization.id, event.id, updates)} onSaveFamily={(studentId, familyId, visibleStudents = students) => saveStudentFamily(organization.id, event.id, studentId, familyId, visibleStudents)} onDeleteStudents={(ids) => deleteStudents(organization.id, event.id, ids)} onOpenCardPrinter={(student) => { setPrintStudent(student); setShowPrinter(true); }} onIssueGuardianCode={guardianPortalEnabled ? (studentId) => issueGuardianCode(organization.id, event.id, studentId) : undefined} onSelectStudent={setCheckinStudent} />}
         {activeTab === 'events' && canManage && <EventsManager events={events} currentEvent={event} students={students} onSelectEvent={handleEventChange} onCreateEvent={handleCreateEvent} onUpdateEvent={handleSaveEvent} onArchiveEvent={handleArchiveEvent} />}
         {activeTab === 'members' && canManage && <MembersManager organization={organization} currentUserId={authUser.uid} />}
         {activeTab === 'history' && <HistoryLog logs={logs} event={event} students={students} organization={organization} hasMore={hasMoreLogs} loadingMore={loadingMoreLogs} onLoadMore={handleLoadMoreLogs} onFetchAllLogs={handleFetchAllLogs} onDeleteLog={canManage ? (log) => deleteLogEntry(organization.id, event.id, log) : undefined} />}
       </main>
       {checkinStudent && canRegister && <CheckinPanel student={students.find((item) => item.id === checkinStudent.id) || checkinStudent} currentDoor={currentDoor} onConfirmCheckIn={handleConfirmCheckIn} onClose={() => setCheckinStudent(null)} seatPlan={seatPlan} venue={venues.find((item) => item.id === seatPlan?.venueId)} />}
       {showPrinter && <QRCardPrinter students={students} selectedStudent={printStudent} event={event} organization={organization} seatPlan={seatPlan} venue={venues.find((item) => item.id === seatPlan?.venueId)} onClose={() => { setShowPrinter(false); setPrintStudent(null); }} />}
-      {canManage && <SettingsModal isOpen={showSettings} onClose={() => setShowSettings(false)} event={event} organization={organization} onSaveOrganization={handleSaveOrganizationBrand} onSaveEvent={handleSaveEvent} currentDoor={currentDoor} onDoorChange={handleDoorChange} onResetData={() => resetEventData(organization.id, event.id)} />}
+      {canManage && <SettingsModal isOpen={showSettings} onClose={() => setShowSettings(false)} event={event} organization={organization} onSaveOrganization={handleSaveOrganizationBrand} onSaveEvent={handleSaveEvent} onResetData={() => resetEventData(organization.id, event.id)} />}
     </div>
   );
 }

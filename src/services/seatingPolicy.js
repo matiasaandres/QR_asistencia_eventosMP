@@ -12,6 +12,20 @@ export const SEAT_COLORS = [
 /** Posiciones permitidas para el escenario del recinto. */
 export const STAGE_POSITIONS = ['top', 'bottom', 'left', 'right', 'none'];
 
+export const SCHOOL_SPACE_TYPES = [
+  { id: 'multicancha', label: 'Multicancha', width: 20, length: 36, rows: 8, seatsPerRow: 12, stage: 'top' },
+  { id: 'casino', label: 'Casino', width: 18, length: 24, rows: 6, seatsPerRow: 10, stage: 'none' },
+  { id: 'comedor', label: 'Comedor', width: 14, length: 20, rows: 5, seatsPerRow: 8, stage: 'none' },
+  { id: 'gimnasio', label: 'Gimnasio o auditorio', width: 24, length: 32, rows: 10, seatsPerRow: 14, stage: 'top' },
+  { id: 'patio', label: 'Patio o espacio abierto', width: 20, length: 25, rows: 8, seatsPerRow: 10, stage: 'top' }
+];
+export const CHAIR_POSITIONS = ['center', 'top', 'bottom', 'left', 'right'];
+
+/** Distribuye pasillos entre sillas o filas, sin colocar ninguno en los bordes. */
+export function getEvenAisleBreaks(items, count) {
+  return Array.from({ length: count }, (_, index) => Math.round((index + 1) * items / (count + 1)));
+}
+
 /**
  * Distribución espacial del Centro Cultural CCBB. Las medidas son coordenadas
  * lógicas (no píxeles de pantalla) para conservar la relación entre escenario,
@@ -232,12 +246,267 @@ export function createVisualVenue({
   });
 }
 
+/** Crea un plano escolar a escala proporcional con sillas y elementos de referencia. */
+export function createSchoolVenue({ name, spaceType = 'multicancha', widthMeters, lengthMeters,
+  rows = 8, seatsPerRow = 10, rowLabelStyle = 'letters', sectionName = 'Sillas',
+  stageLabel = 'Escenario', stagePosition = 'none', chairPosition = 'center', showCourt, showTables,
+  verticalAisles = 1, horizontalAisles = 0, aisleWidthMeters = 1.2 } = {}) {
+  const type = SCHOOL_SPACE_TYPES.find((item) => item.id === spaceType) || SCHOOL_SPACE_TYPES[0];
+  const width = Number(widthMeters);
+  const length = Number(lengthMeters);
+  if (!Number.isFinite(width) || !Number.isFinite(length) || width < 5 || width > 150 || length < 5 || length > 150) {
+    throw new Error('Indica ancho y largo entre 5 y 150 metros.');
+  }
+  const safeRows = Math.trunc(Number(rows));
+  const safeColumns = Math.trunc(Number(seatsPerRow));
+  if (!Number.isFinite(safeRows) || !Number.isFinite(safeColumns) || safeRows < 1 || safeRows > 30 || safeColumns < 1 || safeColumns > 30) {
+    throw new Error('Configura entre 1 y 30 filas y entre 1 y 30 sillas por fila.');
+  }
+  const verticalCount = Number(verticalAisles);
+  const horizontalCount = Number(horizontalAisles);
+  const aisleMeters = Number(aisleWidthMeters);
+  if (!Number.isInteger(verticalCount) || verticalCount < 0 || verticalCount > 4 || verticalCount >= safeColumns
+    || !Number.isInteger(horizontalCount) || horizontalCount < 0 || horizontalCount > 3 || horizontalCount >= safeRows) {
+    throw new Error('Los pasillos deben quedar entre sillas o filas. Reduce su cantidad para esta distribución.');
+  }
+  if (!Number.isFinite(aisleMeters) || aisleMeters < 0.8 || aisleMeters > 4) {
+    throw new Error('El ancho de cada pasillo debe estar entre 0,8 y 4 metros.');
+  }
+  const safeStage = STAGE_POSITIONS.includes(stagePosition) ? stagePosition : 'none';
+  const court = showCourt ?? spaceType === 'multicancha';
+  const tables = showTables ?? (spaceType === 'casino' || spaceType === 'comedor');
+  const minimumWidth = Math.ceil((safeColumns * 0.7 + verticalCount * aisleMeters
+    + (tables ? 3 : 0) + (safeStage === 'left' || safeStage === 'right' ? 3 : 0) + 2) * 10) / 10;
+  const minimumLength = Math.ceil((safeRows * 1.0 + horizontalCount * aisleMeters
+    + (safeStage === 'top' || safeStage === 'bottom' ? 3 : 0) + 2) * 10) / 10;
+  if (width < minimumWidth || length < minimumLength) {
+    throw new Error(`Para esta distribución necesitas al menos ${minimumWidth} m de ancho y ${minimumLength} m de largo. Reduce sillas o aumenta las medidas.`);
+  }
+  const mapWidth = 840;
+  const mapHeight = Math.round(Math.min(1060, Math.max(470, mapWidth * length / width)));
+  const stageTop = safeStage === 'top' ? 82 : 0;
+  const stageBottom = safeStage === 'bottom' ? 82 : 0;
+  const stageSide = safeStage === 'left' || safeStage === 'right' ? 94 : 0;
+  const tableSide = tables ? 172 : 0;
+  const seatX = 40 + (safeStage === 'left' ? stageSide : 0) + (tables ? tableSide : 0);
+  const seatY = 48 + stageTop;
+  const seatWidth = mapWidth - seatX - 40 - (safeStage === 'right' ? stageSide : 0);
+  const seatHeight = mapHeight - seatY - 44 - stageBottom;
+  const columnGap = 5;
+  const rowGap = 7;
+  const aisle = Math.max(18, Math.round(aisleMeters * mapWidth / width));
+  const rowAisle = Math.max(18, Math.round(aisleMeters * mapHeight / length));
+  const columnBreaks = getEvenAisleBreaks(safeColumns, verticalCount);
+  const rowBreaks = getEvenAisleBreaks(safeRows, horizontalCount);
+  const seatSize = Math.max(12, Math.min(28,
+    Math.floor((seatWidth - (safeColumns - 1) * columnGap - verticalCount * aisle) / safeColumns),
+    Math.floor((seatHeight - (safeRows - 1) * rowGap - horizontalCount * rowAisle) / safeRows)
+  ));
+  const gridWidth = safeColumns * seatSize + (safeColumns - 1) * columnGap + verticalCount * aisle;
+  const gridHeight = safeRows * seatSize + (safeRows - 1) * rowGap + horizontalCount * rowAisle;
+  if (gridWidth > seatWidth || gridHeight > seatHeight) {
+    throw new Error('Las sillas no caben en estas medidas. Reduce filas o sillas por fila, o aumenta el recinto.');
+  }
+  const positions = Array.from({ length: safeRows * safeColumns }, (_, index) => {
+    const row = Math.floor(index / safeColumns);
+    const column = index % safeColumns;
+    return { x: column * (seatSize + columnGap) + columnBreaks.filter((after) => column >= after).length * aisle,
+      y: row * (seatSize + rowGap) + rowBreaks.filter((after) => row >= after).length * rowAisle };
+  });
+  const horizontalSpace = Math.max(0, seatWidth - gridWidth);
+  const verticalSpace = Math.max(0, seatHeight - gridHeight);
+  const safeChairPosition = CHAIR_POSITIONS.includes(chairPosition) ? chairPosition : 'center';
+  const gridX = seatX + (safeChairPosition === 'left' ? 0 : safeChairPosition === 'right' ? horizontalSpace : Math.floor(horizontalSpace / 2));
+  const gridY = seatY + (safeChairPosition === 'top' ? 0 : safeChairPosition === 'bottom' ? verticalSpace : Math.floor(verticalSpace / 2));
+  const landmarks = [];
+  if (court) landmarks.push({ id: 'cancha', type: 'court', label: 'MULTICANCHA', x: 18, y: 18, width: mapWidth - 36, height: mapHeight - 36 });
+  if (tables) [0, 1, 2].forEach((index) => landmarks.push({ id: `mesa-${index + 1}`, type: 'tables',
+    label: `MESA ${index + 1}`, x: 30, y: seatY + index * 86, width: 145, height: 64 }));
+  columnBreaks.forEach((after, index) => landmarks.push({ id: `pasillo-vertical-${index + 1}`, type: 'aisle',
+    label: `Pasillo ${index + 1}`, x: gridX + after * seatSize + (after - 1) * columnGap + index * aisle,
+    y: gridY, width: aisle, height: gridHeight }));
+  rowBreaks.forEach((after, index) => landmarks.push({ id: `pasillo-horizontal-${index + 1}`, type: 'aisle',
+    label: `Pasillo ${verticalCount + index + 1}`, x: gridX,
+    y: gridY + after * seatSize + (after - 1) * rowGap + index * rowAisle + 4,
+    width: gridWidth, height: rowAisle }));
+  if (safeStage !== 'none') {
+    const horizontal = safeStage === 'top' || safeStage === 'bottom';
+    landmarks.push({ id: 'escenario', type: 'stage', label: String(stageLabel || 'Escenario').trim().slice(0, 60),
+      x: safeStage === 'left' ? 15 : safeStage === 'right' ? mapWidth - 87 : Math.round(mapWidth * 0.22),
+      y: safeStage === 'top' ? 12 : safeStage === 'bottom' ? mapHeight - 70 : Math.round(mapHeight * 0.22),
+      width: horizontal ? Math.round(mapWidth * 0.56) : 72,
+      height: horizontal ? 58 : Math.round(mapHeight * 0.56) });
+  }
+  landmarks.push({ id: 'acceso', type: 'entrance', label: 'ACCESO', x: 22, y: mapHeight - 36, width: 90, height: 25 });
+  const floor = createFloor('principal', 'P', 'Planta principal', [
+    { id: 'sillas', code: 'S', name: String(sectionName || 'Sillas').trim().slice(0, 80),
+      rows: rowLabelStyle === 'numbers' ? range(safeRows) : alphabet(safeRows), seatsPerRow: safeColumns }
+  ], { width: mapWidth, height: mapHeight, landmarks, sections: {
+    'principal-sillas': { x: gridX,
+      y: gridY,
+      width: gridWidth, seatSize, seatPositions: positions,
+      aisles: { afterColumns: columnBreaks, afterRows: rowBreaks, widthMeters: aisleMeters,
+        columnGap, rowGap, verticalWidth: aisle, horizontalWidth: rowAisle } }
+  } });
+  return normalizeVenue({ id: `${cleanId(name, 'recinto')}-${Date.now().toString(36)}`,
+    name: String(name || type.label).trim(), description: `${type.label} · ${width} × ${length} m`,
+    templateKey: 'school-space', spaceType: type.id, dimensions: { widthMeters: width, lengthMeters: length },
+    stage: { label: String(stageLabel || 'Escenario').trim().slice(0, 60), position: safeStage }, floors: [floor] });
+}
+
+/** Mueve un elemento del plano; los pasillos se ajustan entre asientos sin cambiar sus IDs. */
+export function moveVenueElement(venue, floorId, landmarkId, x, y) {
+  const floor = venue?.floors?.find((item) => item.id === floorId);
+  const landmark = floor?.layout?.landmarks?.find((item) => item.id === landmarkId);
+  if (!floor || !landmark || landmark.type === 'court') throw new Error('Este elemento no se puede mover.');
+  if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Posición inválida.');
+  let landmarks = floor.layout.landmarks;
+  let sections = floor.sections;
+  if (landmark.type === 'aisle') {
+    const section = floor.sections.find((item) => item.layout?.aisles);
+    if (!section) throw new Error('Este plano no permite mover pasillos.');
+    const layout = section.layout;
+    const config = layout.aisles;
+    const vertical = landmarkId.startsWith('pasillo-vertical-');
+    const current = vertical ? config.afterColumns : config.afterRows;
+    const count = vertical ? section.columns : section.rows.length;
+    const index = Number(landmarkId.split('-').at(-1)) - 1;
+    const other = current.filter((_, position) => position !== index);
+    const seatSize = layout.seatSize;
+    const gap = vertical ? config.columnGap : config.rowGap;
+    const aisleSize = vertical ? config.verticalWidth : config.horizontalWidth;
+    const target = vertical ? x - layout.x : y - layout.y;
+    const candidates = Array.from({ length: count - 1 }, (_, candidate) => candidate + 1).filter((candidate) => !other.includes(candidate));
+    const next = candidates.reduce((best, candidate) => {
+      const before = other.filter((item) => item < candidate).length;
+      const start = candidate * seatSize + (candidate - 1) * gap + before * aisleSize;
+      return Math.abs(start - target) < Math.abs(best.start - target) ? { value: candidate, start } : best;
+    }, { value: current[index], start: Infinity }).value;
+    const breaks = [...other, next].sort((left, right) => left - right);
+    const aisles = { ...config, [vertical ? 'afterColumns' : 'afterRows']: breaks };
+    const seatPositions = Array.from({ length: section.seats.length }, (_, seatIndex) => {
+      const row = Math.floor(seatIndex / section.columns);
+      const column = seatIndex % section.columns;
+      return {
+        x: column * (seatSize + config.columnGap) + aisles.afterColumns.filter((after) => column >= after).length * config.verticalWidth,
+        y: row * (seatSize + config.rowGap) + aisles.afterRows.filter((after) => row >= after).length * config.horizontalWidth
+      };
+    });
+    sections = floor.sections.map((item) => item.id === section.id
+      ? { ...item, layout: { ...layout, aisles, seatPositions } } : item);
+    landmarks = landmarks.map((item) => {
+      if (item.id.startsWith('pasillo-vertical-')) {
+        const markerIndex = Number(item.id.split('-').at(-1)) - 1;
+        const after = aisles.afterColumns[markerIndex];
+        return { ...item, x: layout.x + after * seatSize + (after - 1) * config.columnGap + markerIndex * config.verticalWidth,
+          height: Math.max(...seatPositions.map((position) => position.y)) + seatSize + 4 };
+      }
+      if (item.id.startsWith('pasillo-horizontal-')) {
+        const markerIndex = Number(item.id.split('-').at(-1)) - 1;
+        const after = aisles.afterRows[markerIndex];
+        return { ...item, y: layout.y + after * seatSize + (after - 1) * config.rowGap + markerIndex * config.horizontalWidth + 4,
+          width: layout.width };
+      }
+      return item;
+    });
+  } else {
+    const nextX = Math.round(Math.max(0, Math.min(floor.layout.width - landmark.width, x)));
+    const nextY = Math.round(Math.max(0, Math.min(floor.layout.height - landmark.height, y)));
+    const overlapsSeats = floor.sections.some((section) => {
+      const layout = section.layout;
+      if (!layout) return false;
+      const height = Math.max(...(layout.seatPositions || []).map((position) => position.y), 0) + (layout.seatSize || 23) + 4;
+      return nextX < layout.x + layout.width && nextX + landmark.width > layout.x
+        && nextY < layout.y + height && nextY + landmark.height > layout.y;
+    });
+    if (overlapsSeats) throw new Error('Deja el escenario y las mesas fuera del bloque de sillas.');
+    landmarks = landmarks.map((item) => item.id === landmarkId ? { ...item, x: nextX, y: nextY } : item);
+  }
+  return normalizeVenue({ ...venue, updatedAt: new Date().toISOString(), floors: venue.floors.map((item) => item.id === floorId
+    ? { ...item, layout: { ...item.layout, landmarks }, sections } : item) });
+}
+
+/** Agrega un escenario o un pasillo al plano escolar en la posición indicada. */
+export function addVenueElement(venue, floorId, type, x, y) {
+  const floor = venue?.floors?.find((item) => item.id === floorId);
+  if (!floor?.layout || venue.templateKey !== 'school-space' || !Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new Error('Selecciona un recinto escolar y una posición válida.');
+  }
+  if (type === 'stage') {
+    if (floor.layout.landmarks.some((item) => item.type === 'stage')) {
+      throw new Error('Ya existe un escenario. Arrástralo para cambiar su ubicación.');
+    }
+    const stage = { id: 'escenario', type: 'stage', label: 'ESCENARIO', x: 0, y: 0, width: 200, height: 58 };
+    const next = { ...venue, floors: venue.floors.map((item) => item.id === floorId
+      ? { ...item, layout: { ...item.layout, landmarks: [...item.layout.landmarks, stage] } } : item) };
+    return moveVenueElement(next, floorId, stage.id, x, y);
+  }
+  if (type !== 'vertical-aisle' && type !== 'horizontal-aisle') throw new Error('Elemento no disponible.');
+  const section = floor.sections.find((item) => item.layout?.aisles);
+  if (!section) throw new Error('Este plano no permite agregar pasillos.');
+  const vertical = type === 'vertical-aisle';
+  const key = vertical ? 'afterColumns' : 'afterRows';
+  const limit = vertical ? 4 : 3;
+  const current = section.layout.aisles[key];
+  const count = vertical ? section.columns : section.rows.length;
+  const available = Array.from({ length: count - 1 }, (_, index) => index + 1)
+    .filter((after) => !current.includes(after));
+  if (current.length >= limit || !available.length) throw new Error('No queda espacio para otro pasillo entre las sillas.');
+  const id = `${vertical ? 'pasillo-vertical' : 'pasillo-horizontal'}-${current.length + 1}`;
+  const layout = section.layout;
+  const aisleWidth = vertical ? layout.aisles.verticalWidth : layout.aisles.horizontalWidth;
+  const nextSection = { ...section, layout: {
+    ...layout,
+    width: layout.width + (vertical ? aisleWidth : 0),
+    aisles: { ...layout.aisles, [key]: [...current, available.at(-1)] }
+  } };
+  if (nextSection.layout.x + nextSection.layout.width > floor.layout.width - 10
+    || (vertical ? false : layout.y + Math.max(...layout.seatPositions.map((position) => position.y))
+      + layout.seatSize + aisleWidth > floor.layout.height - 10)) {
+    throw new Error('No cabe otro pasillo en este plano. Reduce sillas o amplía el recinto al crear uno nuevo.');
+  }
+  const marker = { id, type: 'aisle', label: `Pasillo ${floor.layout.landmarks.filter((item) => item.type === 'aisle').length + 1}`,
+    x: vertical ? layout.x : layout.x,
+    y: layout.y,
+    width: vertical ? aisleWidth : nextSection.layout.width,
+    height: vertical ? Math.max(...layout.seatPositions.map((position) => position.y)) + layout.seatSize + 4 : aisleWidth };
+  const next = { ...venue, floors: venue.floors.map((item) => item.id === floorId
+    ? { ...item, sections: item.sections.map((existing) => existing.id === section.id ? nextSection : existing),
+      layout: { ...item.layout, landmarks: [...item.layout.landmarks, marker] } } : item) };
+  return moveVenueElement(next, floorId, id, x, y);
+}
+
 /** Normaliza la estructura y metadatos de un establecimiento.
  * @param {object} venue Establecimiento de origen.
  * @returns {object} Establecimiento normalizado.
  */
 export function normalizeVenue(venue = {}) {
   const floors = (Array.isArray(venue.floors) ? venue.floors : []).map((floor) => {
+    if (venue.templateKey === 'school-space' && floor.layout?.landmarks) {
+      const section = floor.sections?.find((item) => item.layout?.aisles);
+      const layout = section?.layout;
+      if (layout) {
+        const aisles = layout.aisles;
+        const seatSize = layout.seatSize;
+        const gridHeight = Math.max(...(layout.seatPositions || []).map((point) => point.y), 0) + seatSize + 4;
+        return { ...floor, layout: { ...floor.layout, landmarks: floor.layout.landmarks.map((item) => {
+          if (item.id.startsWith('pasillo-vertical-')) {
+            const index = Number(item.id.split('-').at(-1)) - 1;
+            const after = aisles.afterColumns?.[index];
+            return after ? { ...item, x: layout.x + after * seatSize + (after - 1) * aisles.columnGap + index * aisles.verticalWidth,
+              y: layout.y, height: gridHeight } : item;
+          }
+          if (item.id.startsWith('pasillo-horizontal-')) {
+            const index = Number(item.id.split('-').at(-1)) - 1;
+            const after = aisles.afterRows?.[index];
+            return after ? { ...item, x: layout.x,
+              y: layout.y + after * seatSize + (after - 1) * aisles.rowGap + index * aisles.horizontalWidth + 4,
+              width: layout.width } : item;
+          }
+          return item;
+        }) } };
+      }
+    }
     // Los recintos CCBB guardados antes del editor espacial reciben el layout
     // sin alterar IDs ni asignaciones de asientos existentes.
     const spatial = venue.templateKey === 'ccbb-2026' ? CCBB_SPATIAL_LAYOUT[floor.id] : null;
@@ -262,6 +531,8 @@ export function normalizeVenue(venue = {}) {
     name: String(venue.name || 'Establecimiento sin nombre').trim(),
     description: String(venue.description || '').trim(),
     templateKey: String(venue.templateKey || 'custom'),
+    ...(venue.spaceType ? { spaceType: String(venue.spaceType) } : {}),
+    ...(venue.dimensions ? { dimensions: venue.dimensions } : {}),
     stage: {
       label: String(venue.stage?.label || 'Escenario').trim(),
       position: STAGE_POSITIONS.includes(venue.stage?.position) ? venue.stage.position : 'none'

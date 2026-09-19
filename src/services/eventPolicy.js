@@ -1,4 +1,5 @@
 import { ensureRequiredDoors, normalizeCapacityValue, resetStudentAttendance } from './checkinPolicy.js';
+import { normalizeAccessRegistry } from './accessRegistry.js';
 
 /**
  * Normalización y reglas de ciclo de vida de los eventos escolares.
@@ -85,7 +86,8 @@ export function normalizeEvent(eventData = {}, fallbackEvent = {}) {
     // the strings for forms and add server-comparable timestamps for enforcement.
     startsAtTimestamp: timestampForFirestore(normalized.startsAt),
     endsAtTimestamp: timestampForFirestore(normalized.endsAt),
-    doors: normalized.doors.length ? normalized.doors : DEFAULT_EVENT_DOORS
+    doors: normalized.doors.length ? normalized.doors : DEFAULT_EVENT_DOORS,
+    accessRegistry: normalizeAccessRegistry(normalized.doors.length ? normalized.doors : DEFAULT_EVENT_DOORS, source.accessRegistry || fallback.accessRegistry)
   };
 }
 

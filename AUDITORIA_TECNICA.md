@@ -50,11 +50,11 @@ Los paquetes de Excel y PDF continúan siendo grandes, pero ya no forman parte d
 
 ## Riesgos y trabajo de plataforma pendiente
 
-- El portal de apoderados y el respaldo diario usan una API de Vercel y un almacén privado Vercel Blob para mantener Firebase en Spark. Su activación requiere identidad federada de Vercel en Google Cloud, acceso a Firestore limitado a producción y una prueba real del canje y del respaldo. La interfaz permanece desactivada hasta ese momento.
+- El portal de apoderados y el respaldo diario usan una API de Vercel y un almacén privado Vercel Blob para mantener Firebase en Spark. La identidad federada de Vercel en Google Cloud limita el acceso a producción. El primer respaldo real se verificó; falta comprobar emisión y canje con una cuenta administradora en la interfaz.
 - La publicación pasa las pruebas del emulador y la compilación mediante `.github/workflows/deploy.yml`; las instrucciones de activación se encuentran en `DESPLIEGUE_VERIFICADO.md`.
 
 1. El claim maestro fue asignado y verificado en Firebase Authentication. La interfaz y las reglas están publicadas; comprobar funcionalmente `/master` con una sesión renovada y el archivado de eventos. `CLAIM_MAESTRO.md` conserva el procedimiento de provisión.
-2. Activar la recuperación de QR mediante código de un solo uso después de configurar la identidad federada y comprobar el backend en producción.
+2. Comprobar la emisión y el canje de un código de un solo uso con una cuenta administradora en producción.
 3. Trasladar agregados y exportaciones muy grandes a tareas de backend cuando aumente el volumen.
 4. Incorporar pruebas E2E en teléfonos reales para cámara, permisos, pérdida de red y operación simultánea de varias porterías.
 5. Definir retención, eliminación y respuesta a incidentes para los datos personales escolares.

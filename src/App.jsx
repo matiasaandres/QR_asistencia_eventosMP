@@ -62,7 +62,7 @@ function LoadingScreen({ message = 'Cargando acceso seguro…' }) {
   return <main className="flex min-h-screen items-center justify-center bg-slate-950 text-sm font-bold text-sky-100">{message}</main>;
 }
 
-const guardianPortalEnabled = import.meta.env.VITE_GUARDIAN_PORTAL_ENABLED === 'true';
+const guardianPortalEnabled = import.meta.env.VITE_GUARDIAN_PORTAL_ENABLED !== 'false';
 
 /** Compone el estado global, navegación y flujos de acceso.
  * @returns {JSX.Element} Aplicación principal.

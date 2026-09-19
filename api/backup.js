@@ -2,13 +2,22 @@ import { get, put, list, del } from '@vercel/blob';
 import { getServer, sendError } from '../server/firebase.js';
 import { encodeBackupValue, makeBackup, verifyBackup } from '../functions/backupCore.js';
 
-export const config = { maxDuration: 60 };
+export const config = { maxDuration: 300 };
 
-async function collectDocument(snapshot, records) {
-  records.push({ path: snapshot.ref.path, data: encodeBackupValue(snapshot.data()) });
-  for (const collection of await snapshot.ref.listCollections()) {
-    for (const child of (await collection.get()).docs) await collectDocument(child, records);
+async function collectOrganization(root) {
+  const records = [];
+  const pending = [root];
+  while (pending.length) {
+    const batch = pending.splice(0, 20);
+    const children = await Promise.all(batch.map(async (snapshot) => {
+      records.push({ path: snapshot.ref.path, data: encodeBackupValue(snapshot.data()) });
+      const collections = await snapshot.ref.listCollections();
+      const pages = await Promise.all(collections.map((collection) => collection.get()));
+      return pages.flatMap((page) => page.docs);
+    }));
+    pending.push(...children.flat());
   }
+  return records;
 }
 
 async function removeOldBackups(organizationId) {
@@ -27,14 +36,16 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).end();
   if (!process.env.CRON_SECRET || req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) return res.status(401).end();
   try {
-    const { db, Timestamp } = getServer();
+    const { db, Timestamp } = await getServer();
+    console.info('Respaldo: leyendo escuelas.');
     const organizations = await db.collection('organizations').get();
+    console.info(`Respaldo: ${organizations.size} escuelas.`);
     const result = [];
     for (const school of organizations.docs) {
       const statusRef = db.doc(`organizations/${school.id}/backupStatus/latest`);
       try {
-        const records = [];
-        await collectDocument(school, records);
+        const records = await collectOrganization(school);
+        console.info(`Respaldo: ${school.id}, ${records.length} documentos preparados.`);
         const backup = makeBackup(school.id, records);
         const path = `school-backups/${school.id}/${backup.createdAt.slice(0, 10)}.json`;
         const saved = await put(path, JSON.stringify(backup), {

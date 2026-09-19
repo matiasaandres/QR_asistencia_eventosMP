@@ -8,7 +8,7 @@ export default async function handler(req, res) {
   const code = String(req.body?.code || '');
   if (!/^[A-Za-z0-9_-]{32}$/.test(code)) return res.status(400).json({ error: 'Código no válido.' });
   try {
-    const { db, Timestamp } = getServer();
+    const { db, Timestamp } = await getServer();
     const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
     const hour = Math.floor(Date.now() / 3600000);
     const rateRef = db.doc(`guardianRateLimits/${hashGuardianCode(`${ip}:${hour}`)}`);

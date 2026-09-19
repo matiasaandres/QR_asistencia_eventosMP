@@ -1,8 +1,10 @@
-import { getApps, initializeApp } from 'firebase-admin/app';
+import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
-import { ExternalAccountClient } from 'google-auth-library';
 import { getVercelOidcToken } from '@vercel/oidc';
+import { writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const allowedOrigins = new Set([
   'https://mundopalabra-acceso.web.app',
@@ -30,32 +32,28 @@ export function requirePost(req, res) {
   return true;
 }
 
-export function getServer() {
+export async function getServer() {
+  const projectId = 'mundopalabra-acceso';
+  const projectNumber = '609103289658';
+  const pool = 'vercel-mp';
+  const provider = 'vercel-mp';
+  const email = `vercel-mp@${projectId}.iam.gserviceaccount.com`;
+  const tokenPath = join(tmpdir(), 'mundopalabra-vercel-oidc-token');
+  const credentialPath = join(tmpdir(), 'mundopalabra-vercel-oidc.json');
+  await writeFile(tokenPath, await getVercelOidcToken(), { mode: 0o600 });
   if (!getApps().length) {
-    const projectId = 'mundopalabra-acceso';
-    const projectNumber = '609103289658';
-    const pool = 'vercel-mp';
-    const provider = 'vercel-mp';
-    const email = `vercel-mp@${projectId}.iam.gserviceaccount.com`;
-    const authClient = ExternalAccountClient.fromJSON({
+    await writeFile(credentialPath, JSON.stringify({
       type: 'external_account',
       audience: `//iam.googleapis.com/projects/${projectNumber}/locations/global/workloadIdentityPools/${pool}/providers/${provider}`,
       subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
       token_url: 'https://sts.googleapis.com/v1/token',
       service_account_impersonation_url: `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${email}:generateAccessToken`,
-      subject_token_supplier: { getSubjectToken: getVercelOidcToken }
-    });
-    if (!authClient) throw new Error('No fue posible inicializar la identidad de Vercel.');
+      credential_source: { file: tokenPath, format: { type: 'text' } }
+    }), { mode: 0o600 });
+    process.env.GOOGLE_APPLICATION_CREDENTIALS = credentialPath;
     initializeApp({
       projectId,
-      credential: {
-        getProjectId: async () => projectId,
-        getAccessToken: async () => {
-          const result = await authClient.getAccessToken();
-          if (!result.token) throw new Error('No fue posible acceder a Firestore.');
-          return { access_token: result.token, expires_in: 3600 };
-        }
-      }
+      credential: applicationDefault()
     });
   }
   return { db: getFirestore(), auth: getAuth(), Timestamp };
@@ -68,7 +66,9 @@ export function validId(value) {
 export async function requireSchoolAdmin(req, organizationId, db, auth) {
   const token = String(req.headers.authorization || '').match(/^Bearer (.+)$/)?.[1];
   if (!token) throw Object.assign(new Error('Inicia sesión como administrador.'), { status: 401 });
-  const user = await auth.verifyIdToken(token);
+  let user;
+  try { user = await auth.verifyIdToken(token); }
+  catch { throw Object.assign(new Error('La sesión ya no es válida.'), { status: 401 }); }
   const [org, member] = await Promise.all([
     db.doc(`organizations/${organizationId}`).get(),
     db.doc(`organizations/${organizationId}/members/${user.uid}`).get()

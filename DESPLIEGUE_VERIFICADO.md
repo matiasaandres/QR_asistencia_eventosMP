@@ -1,18 +1,14 @@
 # Publicación verificada
 
-El flujo `.github/workflows/deploy.yml` ejecuta pruebas de la aplicación, reglas de Firestore en el emulador y compilación antes de publicar Hosting, reglas y Vercel. Requiere Java 21. Para usarlo se deben configurar los secretos de despliegue `FIREBASE_SERVICE_ACCOUNT`, `VERCEL_TOKEN`, `VERCEL_ORG_ID` y `VERCEL_PROJECT_ID` en el entorno GitHub `production`.
+Firebase permanece en **Spark**. La web se publica en Firebase Hosting y Vercel; el portal de apoderados y los respaldos usan la API de Vercel. La cuenta `vercel-mp@mundopalabra-acceso.iam.gserviceaccount.com` accede a Firestore mediante identidad federada OIDC limitada al proyecto `mundopalabra-acceso` y al entorno Vercel Production. No se usa una clave privada persistente.
 
-El proyecto Firebase permanece en **Spark**. El portal de apoderados y el respaldo diario están implementados como API de Vercel (`api/guardian/*` y `api/backup.js`), pero permanecen desactivados hasta configurar la identidad federada de Vercel en Google Cloud. No se creó ni transfirió una clave privada de Firebase.
+El respaldo diario se ejecuta con Vercel Cron a las 06:00 UTC. Guarda por escuela un JSON en el almacén privado `mundopalabra-respaldos`, lo lee de vuelta, comprueba SHA-256 y conserva 30 días. La primera ejecución manual en producción guardó y verificó **1.462 documentos** de `colegio-mundopalabra` el 19 de septiembre de 2026. La próxima ejecución programada debe comprobarse en los registros de Vercel y en `backupStatus/latest`.
 
-Se creó el almacén privado Vercel Blob `mundopalabra-respaldos`, conectado al entorno Production. Los respaldos diarios se guardarán por escuela, se leerán de vuelta y se comprobará su SHA-256; el código conserva 30 días. El código de apoderado vence a las 48 horas y se consume en una transacción.
+El portal permite que una administración escolar genere un código de un solo uso para un estudiante. El código vence a las 48 horas; el canje es transaccional y tiene límite de intentos. Se comprobaron en producción el bloqueo de emisión sin sesión (401) y el rechazo de un código inexistente (404). La emisión y canje con una cuenta administradora deben comprobarse en la interfaz.
 
-## Activación pendiente
+## Publicación desde GitHub Actions
 
-1. Configurar un pool y proveedor OIDC de Google Cloud para el emisor `https://oidc.vercel.com/mundo-palabra-acceso`, audiencia `https://vercel.com/mundo-palabra-acceso` y sujeto de producción `owner:mundo-palabra-acceso:project:mundopalabra-acceso:environment:production`.
-2. Crear la cuenta `vercel-mp@mundopalabra-acceso.iam.gserviceaccount.com` con `roles/datastore.user` sobre el proyecto. Conceder `roles/iam.workloadIdentityUser` únicamente al sujeto anterior.
-3. Configurar `CRON_SECRET` y `GUARDIAN_BACKEND_ENABLED=true` en Vercel Production, agregar un cron diario para `GET /api/backup` y desplegar. Solo después de probar emisión, canje único y respaldo verificado, compilar la web con `VITE_GUARDIAN_PORTAL_ENABLED=true` y publicar ambos alojamientos.
-
-La configuración de IAM necesita aprobación explícita porque otorga acceso a datos escolares desde Vercel. Hasta entonces `/guardian` indica que el portal está en preparación y no hay enlaces de recuperación en la administración.
+El flujo `.github/workflows/deploy.yml` ejecuta pruebas, reglas en el emulador y compilación antes de publicar. Para usarlo se requieren Java 21 y los secretos `FIREBASE_SERVICE_ACCOUNT`, `VERCEL_TOKEN`, `VERCEL_ORG_ID` y `VERCEL_PROJECT_ID` en el entorno GitHub `production`. Estos secretos de CI aún deben configurarse; las publicaciones actuales se hicieron con las sesiones locales autorizadas.
 
 ## Verificación de restauración
 

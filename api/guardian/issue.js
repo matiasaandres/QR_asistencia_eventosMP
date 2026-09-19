@@ -9,7 +9,7 @@ export default async function handler(req, res) {
   try {
     const { organizationId, eventId, studentId } = req.body || {};
     if (![organizationId, eventId, studentId].every(validId)) return res.status(400).json({ error: 'Selecciona una escuela, evento y estudiante válidos.' });
-    const { db, auth, Timestamp } = getServer();
+    const { db, auth, Timestamp } = await getServer();
     const user = await requireSchoolAdmin(req, organizationId, db, auth);
     const [event, student] = await Promise.all([
       db.doc(`organizations/${organizationId}/events/${eventId}`).get(),

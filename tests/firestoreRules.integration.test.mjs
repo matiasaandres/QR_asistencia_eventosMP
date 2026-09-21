@@ -213,6 +213,15 @@ rulesTest('el claim maestro permite administrar y el correo por sí solo no conc
   await assertFails(getDoc(doc(emailOnly, `organizations/${organizationId}`)));
 });
 
+rulesTest('una membresía deshabilitada no puede leer la escuela aunque conserve su UID', async () => {
+  const organizationPath = `organizations/${organizationId}`;
+  await assertSucceeds(getDoc(doc(operatorDb(), organizationPath)));
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), `${organizationPath}/members/operator-user`), { status: 'disabled' }, { merge: true });
+  });
+  await assertFails(getDoc(doc(operatorDb(), organizationPath)));
+});
+
 rulesTest('actualiza accesos de un evento antiguo y permite dejar uno solo', async () => {
   await environment.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), eventPath), { id: eventId, name: 'Evento anterior', doors: ['Puerta 1', 'Puerta 2'] });

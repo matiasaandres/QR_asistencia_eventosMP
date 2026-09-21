@@ -297,6 +297,10 @@ export default function SettingsModal({
     }
   };
 
+  const nowUtc = new Date();
+  const expectedBackupDate = new Date(nowUtc.getTime() - (nowUtc.getUTCHours() < 6 ? 24 * 60 * 60 * 1000 : 0)).toISOString().slice(0, 10);
+  const backupIsOverdue = automaticBackup?.status === 'success' && (!automaticBackup.backupDate || automaticBackup.backupDate < expectedBackupDate);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm overflow-y-auto">
       <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden my-6">
@@ -496,7 +500,7 @@ export default function SettingsModal({
               <span className="rounded-xl bg-emerald-100 p-2 text-emerald-700"><DatabaseBackup className="h-5 w-5" /></span>
               <div className="flex-1">
                 <h3 className="text-sm font-extrabold text-emerald-950">Respaldo de la escuela</h3>
-                <p className="mt-2 rounded-lg bg-white p-2 text-[11px] font-bold text-emerald-900">Respaldo diario automático: {automaticBackup?.status === 'success' ? `verificado el ${automaticBackup.at?.toDate?.().toLocaleString('es-CL') || 'día indicado'} · ${automaticBackup.documentCount} documentos` : automaticBackup?.status === 'failed' ? 'falló la última ejecución; revisa los registros de Vercel' : 'aún sin ejecución registrada'}</p>
+                <p className="mt-2 rounded-lg bg-white p-2 text-[11px] font-bold text-emerald-900">Respaldo diario automático: {backupIsOverdue ? `atrasado; último archivo verificado el ${automaticBackup.backupDate}` : automaticBackup?.status === 'success' ? `archivo verificado el ${automaticBackup.at?.toDate?.().toLocaleString('es-CL') || 'día indicado'} · ${automaticBackup.documentCount} documentos` : automaticBackup?.status === 'running' ? 'en curso; todavía no hay un respaldo verificado de esta ejecución' : automaticBackup?.status === 'queued' ? 'pendiente de esta ejecución; todavía no hay un respaldo verificado' : automaticBackup?.status === 'failed' ? 'falló la última ejecución; revisa los registros de Vercel' : 'aún sin ejecución registrada'}</p>
                 <p className="mt-1 text-[11px] leading-relaxed text-emerald-800">Descarga un archivo JSON con la configuración institucional, miembros, eventos, alumnos, familias, cupos y bitácoras. Los respaldos nuevos se firman con HMAC-SHA-256.</p>
                 <label className="mt-3 block max-w-sm text-[11px] font-bold text-emerald-950">
                   Clave privada del respaldo

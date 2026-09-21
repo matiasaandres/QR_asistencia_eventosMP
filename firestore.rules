@@ -71,7 +71,7 @@ service cloud.firestore {
           && data.status in ['active', 'suspended'];
       }
 
-      allow list, get: if platformAdmin() || (signedIn() && request.auth.uid in resource.data.memberUids);
+      allow list, get: if isMember();
       allow create: if platformAdmin()
         && validOrganization(request.resource.data)
         && request.resource.data.memberUids.size() == 1;

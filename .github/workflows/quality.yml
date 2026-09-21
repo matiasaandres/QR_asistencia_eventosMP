@@ -23,5 +23,6 @@ jobs:
           java-version: 21
       - run: npm ci
       - run: npm test
+      - run: node --test functions/tests/*.test.mjs
       - run: npm run test:rules
       - run: npm run build

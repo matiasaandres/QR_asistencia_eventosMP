@@ -159,6 +159,11 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      match /guardianRequests/{requestId} {
+        allow read: if isAdmin();
+        allow write: if false;
+      }
+
       match /studentDirectory/{studentId} {
         function validStudentProfile(data) {
           return data.keys().hasOnly(['id', 'rut', 'name', 'rawName', 'course', 'updatedAt'])

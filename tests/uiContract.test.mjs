@@ -120,7 +120,7 @@ test('el login permite cuentas existentes, invitaciones y recuperar la contrase�
   assert.match(loginScreen, /Acceso Escuelas/);
   assert.match(loginScreen, /\/master/);
   assert.match(loginScreen, /authenticateWithGoogle/);
-  assert.match(loginScreen, /Solicítalo a la administración de tu escuela/);
+  assert.match(loginScreen, /Soy apoderado: solicitar QR de mi pupilo/);
   assert.doesNotMatch(loginScreen, /api\.qrserver\.com/);
 });
 

@@ -7,8 +7,9 @@ export default async function handler(req, res) {
   if (!requirePost(req, res)) return;
   if (process.env.GUARDIAN_BACKEND_ENABLED !== 'true') return res.status(503).json({ error: 'El portal aún no está disponible.' });
   try {
-    const { organizationId, eventId, studentId } = req.body || {};
+    const { organizationId, eventId, studentId, requestId } = req.body || {};
     if (![organizationId, eventId, studentId].every(validId)) return res.status(400).json({ error: 'Selecciona una escuela, evento y estudiante válidos.' });
+    if (requestId !== undefined && !validId(requestId)) return res.status(400).json({ error: 'Solicitud no válida.' });
     const { db, auth, Timestamp } = await getServer();
     const user = await requireSchoolAdmin(req, organizationId, db, auth);
     const [event, student] = await Promise.all([
@@ -20,10 +21,23 @@ export default async function handler(req, res) {
     }
     const code = randomBytes(24).toString('base64url');
     const expiresAt = Timestamp.fromMillis(Date.now() + 48 * 60 * 60 * 1000);
-    await db.doc(`guardianCodes/${hashGuardianCode(code)}`).create({
-      organizationId, eventId, studentId, issuedBy: user.uid,
-      createdAt: Timestamp.now(), expiresAt, usedAt: null
-    });
+    const codeRef = db.doc(`guardianCodes/${hashGuardianCode(code)}`);
+    const codeData = { organizationId, eventId, studentId, issuedBy: user.uid,
+      createdAt: Timestamp.now(), expiresAt, usedAt: null };
+    if (requestId) {
+      const requestRef = db.doc(`organizations/${organizationId}/guardianRequests/${requestId}`);
+      await db.runTransaction(async (transaction) => {
+        const request = await transaction.get(requestRef);
+        if (!request.exists || request.get('status') !== 'pending' || request.get('expiresAt')?.toMillis() <= Date.now()
+          || request.get('eventId') !== eventId || request.get('studentId') !== studentId) {
+          throw Object.assign(new Error('La solicitud ya no está pendiente.'), { status: 409 });
+        }
+        transaction.create(codeRef, codeData);
+        transaction.update(requestRef, { status: 'issued', issuedAt: Timestamp.now(), issuedBy: user.uid });
+      });
+    } else {
+      await codeRef.create(codeData);
+    }
     return res.status(200).json({ code, expiresAt: expiresAt.toDate().toISOString() });
   } catch (error) { return sendError(error, res); }
 }

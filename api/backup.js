@@ -4,6 +4,14 @@ import { encodeBackupValue, makeBackup, verifyBackup } from '../functions/backup
 
 export const config = { maxDuration: 300 };
 
+async function removeExpiredGuardianRequests(root, now) {
+  const expired = await root.ref.collection('guardianRequests').where('expiresAt', '<=', now).limit(400).get();
+  if (expired.empty) return;
+  const batch = root.ref.firestore.batch();
+  expired.docs.forEach((request) => batch.delete(request.ref));
+  await batch.commit();
+}
+
 async function collectOrganization(root) {
   const records = [];
   const pending = [root];
@@ -51,6 +59,7 @@ export default async function handler(req, res) {
       const statusRef = db.doc(`organizations/${school.id}/backupStatus/latest`);
       try {
         await statusRef.set({ status: 'running', at: Timestamp.now(), backupDate });
+        await removeExpiredGuardianRequests(school, Timestamp.now());
         const records = await collectOrganization(school);
         console.info(`Respaldo: ${school.id}, ${records.length} documentos preparados.`);
         const backup = makeBackup(school.id, records);

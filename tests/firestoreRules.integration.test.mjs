@@ -222,6 +222,16 @@ rulesTest('una membresía deshabilitada no puede leer la escuela aunque conserve
   await assertFails(getDoc(doc(operatorDb(), organizationPath)));
 });
 
+rulesTest('solo administradores pueden revisar solicitudes de apoderados', async () => {
+  const requestPath = `organizations/${organizationId}/guardianRequests/solicitud-prueba`;
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), requestPath), { status: 'pending', requesterName: 'Apoderada' });
+  });
+  await assertSucceeds(getDoc(doc(adminDb(), requestPath)));
+  await assertFails(getDoc(doc(operatorDb(), requestPath)));
+  await assertFails(setDoc(doc(adminDb(), requestPath), { status: 'issued' }, { merge: true }));
+});
+
 rulesTest('actualiza accesos de un evento antiguo y permite dejar uno solo', async () => {
   await environment.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), eventPath), { id: eventId, name: 'Evento anterior', doors: ['Puerta 1', 'Puerta 2'] });

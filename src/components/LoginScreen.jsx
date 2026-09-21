@@ -8,6 +8,8 @@ import { ArrowLeft, KeyRound, LogIn, Mail, Send, ShieldCheck, TicketCheck, Users
 import { authenticate, authenticateWithGoogle, joinOrganization, requestPasswordReset } from '../services/auth';
 import { APP_VERSION } from '../config/appVersion';
 
+const guardianPortalEnabled = import.meta.env.VITE_GUARDIAN_PORTAL_ENABLED !== 'false';
+
 /** Traduce errores de autenticación a mensajes para el usuario.
  * @param {Error|object} error Error recibido desde Firebase.
  * @returns {string} Mensaje localizado.
@@ -194,7 +196,7 @@ export default function LoginScreen({ portal = 'school' }) {
             {mode === 'login' ? <div className="space-y-2 text-center pt-1">
               <button type="button" onClick={() => changeMode('recover')} className="block w-full text-xs font-bold text-sky-700 hover:underline">¿Olvidaste tu contraseña?</button>
               {portal === 'school' && <button type="button" onClick={() => changeMode('invite')} className="block w-full text-xs font-bold text-indigo-700 hover:underline">Tengo un código de invitación</button>}
-              {portal === 'school' && <p className="text-xs font-semibold text-emerald-700">¿Necesitas recuperar un QR? Solicítalo a la administración de tu escuela.</p>}
+              {portal === 'school' && guardianPortalEnabled && <a href="/guardian?request=1" className="block text-xs font-bold text-emerald-700 hover:underline">Soy apoderado: solicitar QR de mi pupilo</a>}
               <p className="text-xs text-slate-400">Las cuentas escolares son creadas por la administración de la plataforma.</p>
               <a href={portal === 'master' ? '/' : '/master'} className="block text-xs font-bold text-sky-700 hover:underline">{portal === 'master' ? 'Ir al acceso de escuelas' : 'Ingresar a la cuenta maestra'}</a>
             </div> : <button type="button" onClick={() => changeMode('login')} className="flex w-full items-center justify-center gap-1 text-xs font-bold text-sky-700 hover:underline"><ArrowLeft className="h-3.5 w-3.5" /> Volver al ingreso</button>}

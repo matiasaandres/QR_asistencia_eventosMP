@@ -21,7 +21,8 @@ test('un código sirve una vez aunque se canjee simultáneamente', { skip: !proc
     redeemCredential(db, code, now, Timestamp.now),
     redeemCredential(db, code, now, Timestamp.now)
   ]);
-  assert.equal(attempts.filter((item) => item.status === 'fulfilled').length, 1);
+  assert.equal(attempts.filter((item) => item.status === 'fulfilled').length, 1,
+    attempts.map((item) => item.status === 'rejected' ? String(item.reason?.message || item.reason) : 'ok').join(' | '));
   assert.equal(attempts.filter((item) => item.status === 'rejected').length, 1);
   assert.equal(attempts.find((item) => item.status === 'fulfilled').value.studentId, 'alumno');
 });

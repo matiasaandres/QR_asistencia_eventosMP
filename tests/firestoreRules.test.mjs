@@ -32,7 +32,7 @@ test('reserva eventos y nóminas para administradores', () => {
 
 test('permite operar accesos sin superar el cupo normal', () => {
   assert.match(rules, /request\.resource\.data\.enteredCount == resource\.data\.enteredCount \+ log\.newAdmissions/);
-  assert.match(rules, /request\.resource\.data\.insideCount == resource\.data\.insideCount \+ log\.count/);
+  assert.match(rules, /request\.resource\.data\.insideCount == resource\.data\.get\('insideCount', resource\.data\.enteredCount\) \+ log\.count/);
   assert.match(rules, /get\('lastLogId', ''\) == logId/);
   assert.match(rules, /!\('disabled' in resource\.data\) \|\| resource\.data\.disabled == false/);
   assert.match(rules, /!\('deleted' in resource\.data\) \|\| resource\.data\.deleted == false/);
@@ -50,7 +50,7 @@ test('protege sesiones de puerta, movimientos y el historial familiar', () => {
   assert.match(rules, /match \/doorSessions\/\{sessionId\}/);
   assert.match(rules, /request\.resource\.data\.operatorUid == request\.auth\.uid/);
   assert.match(rules, /match \/familyHistory\/\{historyId\}/);
-  assert.match(rules, /data\.insideCount <= data\.enteredCount/);
+  assert.match(rules, /data\.get\('insideCount', data\.enteredCount\) <= data\.enteredCount/);
   assert.match(rules, /data\.status in \['draft', 'open', 'paused', 'closed'\]/);
 });
 

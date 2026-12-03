@@ -365,6 +365,15 @@ service cloud.firestore {
           allow delete: if isAdmin();
         }
 
+        function withinAdmissionLimit(data) {
+          return data.enteredCount <= data.maxCapacity + 1;
+        }
+
+        function preservesAdmissionLimit() {
+          return withinAdmissionLimit(request.resource.data)
+            || request.resource.data.enteredCount <= resource.data.enteredCount;
+        }
+
         match /families/{familyId} {
           function validFamily(data) {
             return data.keys().hasOnly([
@@ -377,10 +386,9 @@ service cloud.firestore {
               && data.maxCapacity <= 50
               && data.enteredCount is int
               && data.enteredCount >= 0
-              && data.enteredCount <= data.maxCapacity + 1
-              && data.insideCount is int
-              && data.insideCount >= 0
-              && data.insideCount <= data.enteredCount
+              && data.get('insideCount', data.enteredCount) is int
+              && data.get('insideCount', data.enteredCount) >= 0
+              && data.get('insideCount', data.enteredCount) <= data.enteredCount
               && data.status in ['PENDIENTE', 'PARCIAL', 'COMPLETO', 'CUPO_EXTRA']
               && data.members is list
               && data.members.size() >= 1
@@ -423,19 +431,20 @@ service cloud.firestore {
                   && log.newAdmissions == 0
                   && log.reentries == 0
                   && request.resource.data.enteredCount == resource.data.enteredCount
-                  && request.resource.data.insideCount == resource.data.insideCount - log.count)
+                  && request.resource.data.insideCount == resource.data.get('insideCount', resource.data.enteredCount) - log.count)
                 || (log.movementType in ['ENTRY', 'REENTRY']
                   && log.newAdmissions >= 0
                   && log.newAdmissions <= log.count
                   && log.reentries == log.count - log.newAdmissions
                   && request.resource.data.enteredCount == resource.data.enteredCount + log.newAdmissions
-                  && request.resource.data.insideCount == resource.data.insideCount + log.count)
+                  && request.resource.data.insideCount == resource.data.get('insideCount', resource.data.enteredCount) + log.count)
               );
           }
 
           allow read: if isMember();
-          allow create: if isAdmin() && validFamily(request.resource.data);
-          allow update: if validFamily(request.resource.data) && (
+          allow create: if isAdmin() && validFamily(request.resource.data)
+            && 'insideCount' in request.resource.data && withinAdmissionLimit(request.resource.data);
+          allow update: if validFamily(request.resource.data) && preservesAdmissionLimit() && (
             isAdmin()
             || validOperatorFamilyMovement()
           );
@@ -445,14 +454,13 @@ service cloud.firestore {
         match /students/{studentId} {
           function validStudentCounters(data) {
             return data.enteredCount is int
-              && data.insideCount is int
+              && data.get('insideCount', data.enteredCount) is int
               && data.maxCapacity is int
               && data.enteredCount >= 0
-              && data.insideCount >= 0
-              && data.insideCount <= data.enteredCount
+              && data.get('insideCount', data.enteredCount) >= 0
+              && data.get('insideCount', data.enteredCount) <= data.enteredCount
               && data.maxCapacity >= 0
-              && data.maxCapacity <= 50
-              && data.enteredCount <= data.maxCapacity + 1;
+              && data.maxCapacity <= 50;
           }
 
           function validOperatorStudentMovement() {
@@ -485,24 +493,26 @@ service cloud.firestore {
                   && log.newAdmissions == 0
                   && log.reentries == 0
                   && request.resource.data.enteredCount == resource.data.enteredCount
-                  && request.resource.data.insideCount == resource.data.insideCount - log.count)
+                  && request.resource.data.insideCount == resource.data.get('insideCount', resource.data.enteredCount) - log.count)
                 || (log.movementType in ['ENTRY', 'REENTRY']
                   && log.newAdmissions >= 0
                   && log.newAdmissions <= log.count
                   && log.reentries == log.count - log.newAdmissions
                   && request.resource.data.enteredCount == resource.data.enteredCount + log.newAdmissions
-                  && request.resource.data.insideCount == resource.data.insideCount + log.count)
+                  && request.resource.data.insideCount == resource.data.get('insideCount', resource.data.enteredCount) + log.count)
               );
           }
 
           allow read: if isMember();
-          allow create: if isAdmin() && validStudentCounters(request.resource.data);
+          allow create: if isAdmin() && validStudentCounters(request.resource.data)
+            && 'insideCount' in request.resource.data && withinAdmissionLimit(request.resource.data);
           allow update: if (
-            validOperatorStudentMovement()
+            (validOperatorStudentMovement() && preservesAdmissionLimit())
             || (isAdmin()
               && request.resource.data.diff(resource.data).affectedKeys()
                 .hasOnly(['studentId', 'rut', 'name', 'rawName', 'course', 'maxCapacity', 'disabled', 'deleted', 'deletedAt', 'familyId', 'familyOwnerId', 'enteredCount', 'insideCount', 'status', 'lastEntryAt', 'lastMovementAt', 'extraGuest', 'lastLogId'])
-              && validStudentCounters(request.resource.data))
+              && validStudentCounters(request.resource.data)
+              && preservesAdmissionLimit())
           );
           allow delete: if false;
         }

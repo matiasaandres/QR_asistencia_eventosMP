@@ -1726,8 +1726,19 @@ export async function mergeFamilies(organizationId, eventId, familyIds, visibleS
       if (sourceSnaps.some((snap) => snap.exists() && ((Number(snap.data().enteredCount) || 0) > 0 || (Number(snap.data().insideCount) || 0) > 0))) {
         throw new Error('Una familia recibió movimientos mientras se realizaba la unión.');
       }
+      const memberRefs = members.map((member) => eventStudentDoc(db, organizationId, eventId, member.id));
+      const memberSnaps = await Promise.all(memberRefs.map((ref) => transaction.get(ref)));
+      memberSnaps.forEach((snap, index) => {
+        const current = snap.data();
+        if (!current || current.deleted || normalizeFamilyId(current.familyId) !== normalizeFamilyId(members[index].familyId)) {
+          throw new Error('La nómina cambió mientras se realizaba la unión.');
+        }
+        if (getCapacityState(current).enteredCount > 0) {
+          throw new Error('Un estudiante recibió ingresos mientras se realizaba la unión.');
+        }
+      });
       transaction.set(targetRef, family);
-      members.forEach((member) => transaction.update(eventStudentDoc(db, organizationId, eventId, member.id), { familyId: newFamilyId }));
+      memberRefs.forEach((ref) => transaction.update(ref, { familyId: newFamilyId }));
       sourceRefs.forEach((ref) => transaction.delete(ref));
       transaction.set(doc(eventFamilyHistory(db, organizationId, eventId)), historyEntry);
     });

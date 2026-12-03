@@ -317,3 +317,48 @@ rulesTest('protege la nómina maestra y permite que los miembros la consulten', 
     id: studentId, rut: '11.111.111-1', name: 'Nombre actualizado', course: '1° A', updatedAt: new Date().toISOString()
   }));
 });
+
+rulesTest('permite reducir cupos históricos sin alterar los ingresos', async () => {
+  const paths = [studentPath, eventPath + '/families/' + familyId];
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    for (const path of paths) {
+      await setDoc(doc(db, path), { maxCapacity: 8, enteredCount: 7, insideCount: 5 }, { merge: true });
+    }
+  });
+  const admin = environment.authenticatedContext('admin-user', { email: 'admin@example.com' }).firestore();
+  const operator = environment.authenticatedContext('operator-user', { email: 'operator@example.com' }).firestore();
+  for (const path of paths) {
+    await assertFails(setDoc(doc(operator, path), { maxCapacity: 2 }, { merge: true }));
+    const ref = doc(admin, path);
+    await assertSucceeds(setDoc(ref, { maxCapacity: 2 }, { merge: true }));
+    const data = (await getDoc(ref)).data();
+    assert.equal(data.maxCapacity, 2);
+    assert.equal(data.enteredCount, 7);
+    assert.equal(data.insideCount, 5);
+    await assertFails(setDoc(ref, { enteredCount: 8 }, { merge: true }));
+  }
+});
+
+rulesTest('permite cambiar cupos y unir estudiantes antiguos sin insideCount', async () => {
+  const paths = [studentPath, eventPath + '/students/' + familyStudentId];
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, paths[0]), { studentId, maxCapacity: 4, enteredCount: 0 });
+    await setDoc(doc(db, paths[1]), { studentId: familyStudentId, familyId, maxCapacity: 4, enteredCount: 0 });
+  });
+  const admin = environment.authenticatedContext('admin-user', { email: 'admin@example.com' }).firestore();
+  await assertSucceeds(setDoc(doc(admin, studentPath), { maxCapacity: 2 }, { merge: true }));
+
+  const targetId = 'FAM-UNION';
+  const batch = writeBatch(admin);
+  batch.set(doc(admin, eventPath + '/families/' + targetId), {
+    id: targetId, maxCapacity: 4, enteredCount: 0, insideCount: 0,
+    status: 'PENDIENTE', members: [studentId, familyStudentId]
+  });
+  for (const path of paths) batch.update(doc(admin, path), { familyId: targetId });
+  batch.delete(doc(admin, eventPath + '/families/' + familyId));
+  batch.set(doc(admin, eventPath + '/familyHistory/union'), { action: 'MERGE' });
+  await assertSucceeds(batch.commit());
+  for (const path of paths) assert.equal((await getDoc(doc(admin, path))).data().familyId, targetId);
+});

@@ -29,6 +29,7 @@ import {
 } from '../services/seatingPolicy.js';
 import { getCourseOptions, normalizeCourseKey } from '../services/coursePolicy.js';
 import { downloadSeatLabelsPdf } from '../services/seatLabels.js';
+import { downloadSeatMapPdf } from '../services/seatMapPdf.js';
 
 /** Renderiza un asiento seleccionable del plano.
  * @param {object} props Datos del asiento y callbacks de selección.
@@ -352,6 +353,7 @@ export default function SeatingManager({ organization, event, students, venues, 
   const [draftVenue, setDraftVenue] = useState(null);
   const [labelScope, setLabelScope] = useState('all');
   const [generatingLabels, setGeneratingLabels] = useState(false);
+  const [generatingMap, setGeneratingMap] = useState(false);
   const dragSelection = useRef({ active: false, select: true, visited: new Set() });
   const draftVenueRef = useRef(null);
   const mapPanelRef = useRef(null);
@@ -658,6 +660,19 @@ export default function SeatingManager({ organization, event, students, venues, 
     }
   };
 
+  const handleDownloadMap = async () => {
+    setGeneratingMap(true);
+    setMessage('');
+    try {
+      await downloadSeatMapPdf({ venue: storedVenue, seatPlan, event });
+      setMessage('Plano PDF descargado en Carta horizontal.');
+    } catch (error) {
+      setMessage(error?.message || 'No fue posible generar el plano PDF.');
+    } finally {
+      setGeneratingMap(false);
+    }
+  };
+
   if (!venues.length) {
     return (
       <div className="mx-auto max-w-4xl space-y-6 px-4 py-8">
@@ -696,6 +711,17 @@ export default function SeatingManager({ organization, event, students, venues, 
         {venue.templateKey !== 'school-space' && <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950"><p className="font-black">¿Buscas el maquetador con arrastrar y soltar?</p><p className="mt-1">Está disponible en los recintos escolares nuevos. Crea uno con “Otro recinto” y, al guardarlo, se abrirá el editor del plano.</p><button type="button" onClick={() => setShowCreator(true)} className="mt-2 rounded-lg bg-amber-500 px-3 py-2 font-black text-white">Crear recinto con maquetador</button></div>}
         <section className="grid grid-cols-2 gap-3 md:grid-cols-5">
           {[['Total', stats.total], ['Disponibles', stats.available], ['Con curso', stats.assigned], ['Con familia/alumno', stats.withOwner], ['Cursos', stats.courses]].map(([label, value]) => <div key={label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><p className="text-[10px] font-black uppercase tracking-wider text-slate-500">{label}</p><p className="mt-1 text-2xl font-black text-slate-900">{value}</p></div>)}
+        </section>
+
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div>
+            <h2 className="text-sm font-black text-slate-950">Plano del evento</h2>
+            <p className="mt-1 text-xs text-slate-600">Una hoja Carta horizontal por planta, con filas, números y colores por curso.</p>
+          </div>
+          <button type="button" onClick={handleDownloadMap} disabled={generatingMap || saving}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-sky-600 disabled:opacity-50">
+            <Download className="h-4 w-4" />{generatingMap ? 'Generando plano…' : 'Descargar plano PDF · Carta horizontal'}
+          </button>
         </section>
 
         <section className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">

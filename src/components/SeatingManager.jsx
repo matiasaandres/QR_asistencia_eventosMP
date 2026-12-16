@@ -26,6 +26,7 @@ import {
   STAGE_POSITIONS,
   summarizeSeatPlan
 } from '../services/seatingPolicy.js';
+import { getCourseOptions, normalizeCourseKey } from '../services/coursePolicy.js';
 import { downloadSeatLabelsPdf } from '../services/seatLabels.js';
 
 /** Renderiza un asiento seleccionable del plano.
@@ -33,6 +34,7 @@ import { downloadSeatLabelsPdf } from '../services/seatLabels.js';
  * @returns {JSX.Element} Botón de asiento.
  */
 function SeatButton({ seat, assignment, selected, onToggle, onDragStart, onDragEnter, size = 32 }) {
+  const handledMouseDown = useRef(false);
   const background = assignment?.color || '#e2e8f0';
   const label = assignment?.ownerName
     ? `${seat.label}: ${assignment.ownerName} · ${assignment.course}`
@@ -46,9 +48,16 @@ function SeatButton({ seat, assignment, selected, onToggle, onDragStart, onDragE
       data-seat-id={seat.id}
       aria-label={label}
       aria-pressed={selected}
-      onPointerDown={(event) => onDragStart?.(seat.id, event)}
+      disabled={!onToggle}
+      onPointerDown={(event) => {
+        handledMouseDown.current = Boolean(onDragStart && event.pointerType === 'mouse' && event.button === 0);
+        if (handledMouseDown.current) onDragStart(seat.id);
+      }}
       onPointerEnter={(event) => onDragEnter?.(seat.id, event)}
-      onClick={(event) => { if (event.detail === 0) onToggle(seat.id); }}
+      onClick={(event) => {
+        if (!handledMouseDown.current || event.detail === 0) onToggle(seat.id);
+        handledMouseDown.current = false;
+      }}
       className={`pointer-events-auto relative flex select-none items-center justify-center rounded-t-lg rounded-b-sm border-2 text-[8px] font-black transition-transform hover:-translate-y-0.5 ${selected ? 'z-10 border-slate-950 ring-2 ring-sky-300' : 'border-slate-400/70'}`}
       style={{ width: size, height: size + 4, touchAction: 'none', backgroundColor: background, color: assignment ? '#ffffff' : '#475569' }}
     >
@@ -349,15 +358,20 @@ export default function SeatingManager({ organization, event, students, venues, 
   const storedVenue = useMemo(() => venues.find((item) => item.id === seatPlan?.venueId) || null, [venues, seatPlan?.venueId]);
   const venue = draftVenue?.id === storedVenue?.id ? draftVenue : storedVenue;
   const owners = useMemo(() => buildSeatOwners(students), [students]);
-  const courses = useMemo(() => [...new Set(students.map((student) => student.course).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')), [students]);
+  const courses = useMemo(() => getCourseOptions(students), [students]);
+  const courseKey = normalizeCourseKey(course);
+  const matchesCourse = (name) => Boolean(courseKey) && normalizeCourseKey(name) === courseKey;
+  const courseStudents = students.filter((student) => matchesCourse(student.course));
+  const activeCourseStudents = courseStudents.filter((student) => student.deleted !== true && student.disabled !== true);
   const floor = venue?.floors.find((item) => item.id === floorId) || venue?.floors[0] || null;
   const section = floor?.sections.find((item) => item.id === sectionId) || floor?.sections[0] || null;
   const courseOwners = useMemo(() => getOwnersForCourse(owners, course), [owners, course]);
+  const courseFamilyCount = courseOwners.filter((owner) => owner.type === 'family').length;
   const selectedOwner = courseOwners.find((owner) => owner.key === ownerKey) || null;
   const stats = summarizeSeatPlan(seatPlan, venue);
   const floorSeats = useMemo(() => (floor?.sections || []).flatMap((item) => item.seats || []), [floor]);
   const visibleSeats = floor?.layout ? floorSeats : section?.seats || [];
-  const courseAssignments = Object.values(seatPlan?.assignments || {}).filter((assignment) => assignment.course === course);
+  const courseAssignments = Object.values(seatPlan?.assignments || {}).filter((assignment) => matchesCourse(assignment.course));
   const ownerAssignmentCounts = Object.values(seatPlan?.assignments || {}).reduce((counts, assignment) => {
     if (!assignment.ownerId) return counts;
     const key = `${assignment.ownerType}:${assignment.ownerId}`;
@@ -367,7 +381,9 @@ export default function SeatingManager({ organization, event, students, venues, 
   const courseOwnerKeys = new Set(courseOwners
     .filter((owner) => (ownerAssignmentCounts.get(owner.key) || 0) >= Math.max(1, owner.capacity || 0))
     .map((owner) => owner.key));
-  const courseSeatDemand = courseOwners.reduce((total, owner) => total + Math.max(0, Math.max(1, owner.capacity || 0) - (ownerAssignmentCounts.get(owner.key) || 0)), 0);
+  const unassignedSeats = courseAssignments.filter((assignment) => !assignment.ownerId).length;
+  const seatsPendingAssignment = courseOwners.reduce((total, owner) => total + Math.max(0, Math.max(1, owner.capacity || 0) - (ownerAssignmentCounts.get(owner.key) || 0)), 0);
+  const seatsPendingReservation = Math.max(0, seatsPendingAssignment - unassignedSeats);
 
   useEffect(() => {
     if (!venue) return;
@@ -436,7 +452,7 @@ export default function SeatingManager({ organization, event, students, venues, 
   }, [floorId]);
 
   useEffect(() => {
-    if (!course && courses.length) setCourse(courses[0]);
+    if (!courses.includes(course)) setCourse(courses.find(matchesCourse) || courses[0] || '');
   }, [courses, course]);
 
   useEffect(() => {
@@ -548,9 +564,7 @@ export default function SeatingManager({ organization, event, students, venues, 
   });
 
   /** Inicia el pincel de selección usando el estado del primer asiento. */
-  const startSeatDrag = (seatId, pointerEvent) => {
-    if (pointerEvent.pointerType === 'mouse' && pointerEvent.button !== 0) return;
-    pointerEvent.preventDefault();
+  const startSeatDrag = (seatId) => {
     const select = !selectedSeats.includes(seatId);
     dragSelection.current = { active: true, select, visited: new Set([seatId]) };
     paintSeat(seatId, select);
@@ -559,8 +573,8 @@ export default function SeatingManager({ organization, event, students, venues, 
   /** Aplica el pincel al entrar en otro asiento con el puntero presionado. */
   const continueSeatDrag = (seatId, pointerEvent) => {
     const drag = dragSelection.current;
-    if (!drag.active || drag.visited.has(seatId)) return;
-    if (pointerEvent.pointerType === 'mouse' && pointerEvent.buttons !== 1) {
+    if (pointerEvent.pointerType !== 'mouse' || !drag.active || drag.visited.has(seatId)) return;
+    if (pointerEvent.buttons !== 1) {
       drag.active = false;
       return;
     }
@@ -574,12 +588,13 @@ export default function SeatingManager({ organization, event, students, venues, 
   const suggestSeats = () => {
     if (!visibleSeats.length) return;
     const desired = assignmentStep === 'course'
-      ? Math.max(1, courseOwners.reduce((total, owner) => total + Math.max(1, owner.capacity || 0), 0))
+      ? seatsPendingReservation
       : Math.max(1, selectedOwner?.capacity || 0);
     const available = visibleSeats.filter((seat) => {
       const assignment = seatPlan.assignments?.[seat.id];
-      return assignmentStep === 'course' ? !assignment : assignment?.course === course && !assignment.ownerId;
+      return assignmentStep === 'course' ? !assignment : matchesCourse(assignment?.course) && !assignment.ownerId;
     }).slice(0, desired).map((seat) => seat.id);
+    setEditingLayout(false);
     setSelectedSeats(available);
     setMessage(available.length < desired ? `Solo hay ${available.length} asientos libres en este sector.` : `Se seleccionaron ${available.length} asientos sugeridos.`);
   };
@@ -593,7 +608,7 @@ export default function SeatingManager({ organization, event, students, venues, 
       return;
     }
     if (assignmentStep === 'owners') {
-      const outsideCourse = selectedSeats.filter((seatId) => seatPlan.assignments?.[seatId]?.course !== course);
+      const outsideCourse = selectedSeats.filter((seatId) => !matchesCourse(seatPlan.assignments?.[seatId]?.course));
       if (outsideCourse.length) {
         setMessage(`Hay ${outsideCourse.length} asiento(s) que todavía no están reservados para ${course}. Completa primero el paso 1.`);
         return;
@@ -692,11 +707,11 @@ export default function SeatingManager({ organization, event, students, venues, 
         <div className="grid gap-5 xl:grid-cols-[330px_minmax(0,1fr)]">
           <aside className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="grid grid-cols-2 gap-2" aria-label="Etapa de asignación">
-              <button type="button" onClick={() => { setAssignmentStep('course'); setOwnerKey(''); setSelectedSeats([]); }} className={`rounded-xl border p-3 text-left ${assignmentStep === 'course' ? 'border-sky-500 bg-sky-50 text-sky-950 ring-2 ring-sky-100' : 'border-slate-200 text-slate-600'}`}>
+              <button type="button" onClick={() => { setEditingLayout(false); if (assignmentStep !== 'course') { setAssignmentStep('course'); setOwnerKey(''); setSelectedSeats([]); } }} className={`rounded-xl border p-3 text-left ${assignmentStep === 'course' ? 'border-sky-500 bg-sky-50 text-sky-950 ring-2 ring-sky-100' : 'border-slate-200 text-slate-600'}`}>
                 <span className="block text-[10px] font-black uppercase tracking-wider">Paso 1</span>
                 <span className="mt-1 block text-xs font-black">Reservar al curso</span>
               </button>
-              <button type="button" onClick={() => { setAssignmentStep('owners'); setSelectedSeats([]); }} className={`rounded-xl border p-3 text-left ${assignmentStep === 'owners' ? 'border-violet-500 bg-violet-50 text-violet-950 ring-2 ring-violet-100' : 'border-slate-200 text-slate-600'}`}>
+              <button type="button" onClick={() => { setEditingLayout(false); if (assignmentStep !== 'owners') { setAssignmentStep('owners'); setSelectedSeats([]); } }} className={`rounded-xl border p-3 text-left ${assignmentStep === 'owners' ? 'border-violet-500 bg-violet-50 text-violet-950 ring-2 ring-violet-100' : 'border-slate-200 text-slate-600'}`}>
                 <span className="block text-[10px] font-black uppercase tracking-wider">Paso 2</span>
                 <span className="mt-1 block text-xs font-black">Asignar alumnos</span>
               </button>
@@ -705,24 +720,26 @@ export default function SeatingManager({ organization, event, students, venues, 
             <div className="flex flex-wrap gap-2" aria-label="Color del curso">{SEAT_COLORS.map((item) => <button key={item} type="button" onClick={() => setColor(item)} aria-label={`Usar color ${item}`} className={`h-8 w-8 rounded-full border-2 ${color === item ? 'border-slate-950 ring-2 ring-sky-300' : 'border-white'}`} style={{ backgroundColor: item }}>{color === item && <Check className="mx-auto h-4 w-4 text-white" />}</button>)}</div>
             {assignmentStep === 'course' ? (
               <div className="rounded-xl border border-sky-100 bg-sky-50 p-3 text-xs text-sky-950">
-                <p className="font-black">Reserva primero la zona del curso</p>
-                <p className="mt-1">{courseAssignments.length} asientos reservados · {courseOwners.length} alumnos o familias · {courseSeatDemand} cupos aún pendientes.</p>
+                <p className="font-black">{seatsPendingReservation ? "Reserva la zona del curso" : "Reserva del curso"}</p>
+                <p className="mt-1">{activeCourseStudents.length} de {courseStudents.length} alumnos habilitados para asientos · {courseOwners.length - courseFamilyCount} individuales · {courseFamilyCount} familias con cupo compartido.</p>
+                <p className="mt-1">{courseAssignments.length} asientos reservados · {seatsPendingReservation} por reservar.</p>
               </div>
             ) : (
               <div className="space-y-3">
                 <div className="rounded-xl border border-violet-100 bg-violet-50 p-3 text-xs text-violet-950">
                   <p className="font-black">Distribución del curso</p>
-                  <p className="mt-1">{courseOwnerKeys.size} de {courseOwners.length} alumnos o familias ya tienen asiento.</p>
+                  <p className="mt-1">{courseOwnerKeys.size} de {courseOwners.length} alumnos individuales o familias tienen todos sus asientos · {seatsPendingAssignment} asientos por asignar.</p>
                 </div>
                 <div><label className="text-xs font-black text-slate-700">Alumno o familia</label><select value={ownerKey} onChange={(change) => setOwnerKey(change.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"><option value="">Seleccionar de {course || 'este curso'}</option>{courseOwners.map((owner) => <option key={owner.key} value={owner.key}>{owner.type === 'family' ? 'Familia' : 'Alumno'} · {owner.name} · {Math.max(1, owner.capacity || 0)} puesto(s){courseOwnerKeys.has(owner.key) ? ' · asignado' : ''}</option>)}</select>{selectedOwner?.type === 'family' && <p className="mt-1 text-[11px] text-slate-500">Integrantes: {selectedOwner.members.join(', ')}</p>}</div>
-                <button onClick={handleAutoAssign} disabled={saving || !course || !courseOwners.length || courseOwnerKeys.size >= courseOwners.length || !courseAssignments.some((assignment) => !assignment.ownerId)} className="flex w-full items-center justify-center gap-2 rounded-xl border border-violet-200 bg-violet-50 py-2.5 text-xs font-black text-violet-800 disabled:opacity-40"><UsersRound className="h-4 w-4" />Distribuir automáticamente</button>
+                <button onClick={handleAutoAssign} disabled={saving || !course || !courseOwners.length || courseOwnerKeys.size >= courseOwners.length || !unassignedSeats} className="flex w-full items-center justify-center gap-2 rounded-xl border border-violet-200 bg-violet-50 py-2.5 text-xs font-black text-violet-800 disabled:opacity-40"><UsersRound className="h-4 w-4" />Distribuir automáticamente</button>
               </div>
             )}
-            <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600"><MousePointer2 className="mb-1 h-4 w-4 text-sky-600" />Haz clic en un asiento o mantén presionado el botón izquierdo y arrastra para seleccionar varios. Si comienzas sobre uno seleccionado, el arrastre los desmarca.</div>
-            <button onClick={suggestSeats} disabled={!visibleSeats.length || !course || (assignmentStep === 'owners' && !selectedOwner)} className="flex w-full items-center justify-center gap-2 rounded-xl border border-violet-200 bg-violet-50 py-2.5 text-xs font-black text-violet-800 disabled:opacity-40"><Sparkles className="h-4 w-4" />{assignmentStep === 'course' ? `Sugerir ${Math.max(1, courseSeatDemand)} para el curso` : `Sugerir ${Math.max(1, selectedOwner?.capacity || 1)} reservado(s)`}</button>
-            <button onClick={applyAssignment} disabled={saving || !selectedSeats.length || !course || (assignmentStep === 'owners' && !selectedOwner)} className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 py-3 text-sm font-black text-white disabled:bg-slate-300"><Save className="h-4 w-4" />{assignmentStep === 'course' ? `Reservar ${selectedSeats.length || ''} al curso` : `Asignar ${selectedSeats.length || ''} a alumno`}</button>
+            <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-600"><MousePointer2 className="mb-1 h-4 w-4 text-sky-600" />Toca o haz clic en los asientos para seleccionarlos. Con el mouse también puedes arrastrar para seleccionar varios.</div>
+            <button onClick={suggestSeats} disabled={!visibleSeats.length || !course || (assignmentStep === 'course' ? !seatsPendingReservation : !selectedOwner)} className="flex w-full items-center justify-center gap-2 rounded-xl border border-violet-200 bg-violet-50 py-2.5 text-xs font-black text-violet-800 disabled:opacity-40"><Sparkles className="h-4 w-4" />{assignmentStep === 'course' ? `Sugerir ${seatsPendingReservation} para el curso` : `Sugerir ${Math.max(1, selectedOwner?.capacity || 1)} reservado(s)`}</button>
+            <button onClick={applyAssignment} disabled={saving || editingLayout || !selectedSeats.length || !course || (assignmentStep === 'owners' && !selectedOwner)} className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 py-3 text-sm font-black text-white disabled:bg-slate-300"><Save className="h-4 w-4" />{assignmentStep === 'course' ? `Reservar ${selectedSeats.length || ''} al curso` : `Asignar ${selectedSeats.length || ''} a alumno`}</button>
             <button onClick={() => persist(releaseSeats(seatPlan, selectedSeats), `${selectedSeats.length} asiento(s) liberado(s).`)} disabled={saving || !selectedSeats.length} className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 py-2.5 text-xs font-black text-rose-700 disabled:opacity-40"><Eraser className="h-4 w-4" />Liberar seleccionados</button>
             {selectedOwner && selectedSeats.length > 0 && selectedSeats.length !== Math.max(1, selectedOwner.capacity || 0) && <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-bold text-amber-900">La selección tiene {selectedSeats.length} asientos y el cupo registrado es {Math.max(1, selectedOwner.capacity || 0)}. Puedes guardarla, pero conviene revisar la diferencia.</p>}
+            {editingLayout && <button type="button" onClick={() => setEditingLayout(false)} className="text-xs font-bold text-sky-800 underline">Terminar edición para seleccionar asientos</button>}
             {message && <p role="status" className="text-xs font-bold text-sky-700">{message}</p>}
           </aside>
 
@@ -747,7 +764,7 @@ export default function SeatingManager({ organization, event, students, venues, 
                   </div>
                   <p className="mt-2 font-normal">En pantallas táctiles, toca un elemento para agregarlo y después muévelo sobre el plano.</p>
                 </div>}
-                <SpatialFloorMap floor={floor} assignments={seatPlan.assignments} selectedSeats={selectedSeats} onToggle={editingLayout ? () => {} : toggleSeat} onDragStart={editingLayout ? undefined : startSeatDrag} onDragEnter={editingLayout ? undefined : continueSeatDrag} onSelectSection={(item) => { if (!editingLayout) { setSectionId(item.id); setSelectedSeats(item.seats.map((seat) => seat.id)); } }} zoom={zoom} editing={editingLayout} onMoveElement={handleMoveElement} onAddElement={handleAddElement} />
+                <SpatialFloorMap floor={floor} assignments={seatPlan.assignments} selectedSeats={selectedSeats} onToggle={editingLayout ? undefined : toggleSeat} onDragStart={editingLayout ? undefined : startSeatDrag} onDragEnter={editingLayout ? undefined : continueSeatDrag} onSelectSection={(item) => { if (!editingLayout) { setSectionId(item.id); setSelectedSeats(item.seats.map((seat) => seat.id)); } }} zoom={zoom} editing={editingLayout} onMoveElement={handleMoveElement} onAddElement={handleAddElement} />
               </>
             ) : <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-slate-50 p-4">
               <div className="mb-4 flex items-center justify-between gap-4"><div><h2 className="font-black text-slate-900">{section?.name}</h2><p className="text-xs text-slate-500">{section?.seats.length || 0} asientos · seleccionados {selectedSeats.length}</p></div><button onClick={() => setSelectedSeats(section?.seats.map((seat) => seat.id) || [])} className="text-xs font-black text-sky-700">Seleccionar sector</button></div>

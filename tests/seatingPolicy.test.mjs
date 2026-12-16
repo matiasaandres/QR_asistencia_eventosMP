@@ -243,3 +243,24 @@ test('un evento puede funcionar sin establecimiento ni plano de asientos', () =>
   assert.deepEqual(plan.assignments, {});
   assert.deepEqual(summarizeSeatPlan(plan, null), { total: 0, assigned: 0, withOwner: 0, available: 0, courses: 0 });
 });
+
+test('agrupa variantes del curso y cuenta una sola vez el cupo de dos hermanos', () => {
+  const students = Array.from({ length: 23 }, (_, index) => ({
+    id: String(index), name: 'Alumno ' + index, course: index % 2 ? '1º A' : '1° A',
+    maxCapacity: 2, ...(index < 2 ? { familyId: 'FAM-1', familyMaxCapacity: 2 } : {})
+  }));
+  const owners = getOwnersForCourse(buildSeatOwners(students), '1° A');
+  assert.equal(owners.length, 22);
+  assert.equal(owners.filter((owner) => owner.type === 'family').length, 1);
+  assert.equal(owners.reduce((total, owner) => total + owner.capacity, 0), 44);
+});
+
+test('distribuye asientos reservados con otra escritura del mismo curso', () => {
+  const venue = createGridVenue({ name: 'Salón', rows: 2, seatsPerRow: 4 });
+  const [seat] = getAllSeats(venue);
+  const plan = assignSeats(createEmptySeatPlan('evento', venue), [seat.id], { course: '1º A' });
+  const result = autoAssignCourseOwners(plan, '1° A', [
+    { id: 'A', type: 'student', name: 'Ana', capacity: 1 }
+  ]);
+  assert.equal(result.plan.assignments[seat.id].ownerId, 'A');
+});

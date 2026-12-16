@@ -4,6 +4,8 @@
  * cambios antes de persistirlos.
  */
 
+import { normalizeCourseKey } from './coursePolicy.js';
+
 export const SEAT_COLORS = [
   '#2563eb', '#dc2626', '#16a34a', '#ca8a04', '#9333ea',
   '#db2777', '#0891b2', '#65a30d', '#ea580c', '#475569'
@@ -665,9 +667,9 @@ export function buildSeatOwners(students = []) {
  * @returns {Array<object>} Propietarios filtrados.
  */
 export function getOwnersForCourse(owners = [], course = '') {
-  const normalizedCourse = String(course || '').trim();
-  if (!normalizedCourse) return [];
-  return owners.filter((owner) => (owner.courses || [owner.course]).includes(normalizedCourse));
+  const courseKey = normalizeCourseKey(course);
+  if (!courseKey) return [];
+  return owners.filter((owner) => (owner.courses || [owner.course]).some((name) => normalizeCourseKey(name) === courseKey));
 }
 
 /** Asigna automáticamente los cupos reservados del curso a cada alumno/familia.
@@ -688,7 +690,7 @@ export function autoAssignCourseOwners(plan, course, owners = []) {
     return counts;
   }, new Map());
   const availableSeatIds = Object.entries(assignments)
-    .filter(([, assignment]) => assignment.course === normalizedCourse && !assignment.ownerId)
+    .filter(([, assignment]) => normalizeCourseKey(assignment.course) === normalizeCourseKey(normalizedCourse) && !assignment.ownerId)
     .map(([seatId]) => seatId);
   const pendingOwners = owners.filter((owner) => {
     const capacity = Math.max(1, Math.trunc(Number(owner.capacity) || 0));

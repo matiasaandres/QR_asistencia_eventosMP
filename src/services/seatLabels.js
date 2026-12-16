@@ -18,6 +18,24 @@ export function buildSeatLabelRecords({ venue, seatPlan, assignedOnly = false } 
       || Number(a.seat.number) - Number(b.seat.number));
 }
 
+/** Ajusta el texto a dos líneas dentro del espacio de la etiqueta. */
+function drawLabelText(pdf, text, x, y, size, minimumSize) {
+  const width = 49;
+  pdf.setFontSize(size);
+  let lines = pdf.splitTextToSize(text, width);
+  while (lines.length > 2 && size > minimumSize) {
+    size -= 0.5;
+    pdf.setFontSize(size);
+    lines = pdf.splitTextToSize(text, width);
+  }
+  if (lines.length > 2) {
+    let lastLine = lines[1].trimEnd();
+    while (pdf.getTextWidth(lastLine + '…') > width) lastLine = lastLine.slice(0, -1).trimEnd();
+    lines = [lines[0], lastLine + '…'];
+  }
+  pdf.text(lines, x, y, { align: 'center', lineHeightFactor: 1.05 });
+}
+
 /** Genera hojas A4 de 24 etiquetas adhesivas (3 × 8, 63,5 × 33,9 mm). */
 export async function createSeatLabelsPdf({ venue, seatPlan, event, organization, assignedOnly = false } = {}) {
   const records = buildSeatLabelRecords({ venue, seatPlan, assignedOnly });
@@ -53,16 +71,21 @@ export async function createSeatLabelsPdf({ venue, seatPlan, event, organization
     pdf.roundedRect(x + 2.2, y + 2.2, 6, labelHeight - 4.4, 1.5, 1.5, 'F');
     pdf.setTextColor(15, 23, 42);
     pdf.setFont('helvetica', 'bold');
+    const center = x + 35.5;
     pdf.setFontSize(15);
-    pdf.text(String(seat.label || seat.id), x + 35.5, y + 11, { align: 'center', maxWidth: 50 });
-    pdf.setFontSize(7.5);
-    pdf.setTextColor(71, 85, 105);
-    pdf.text(assignment?.course ? `Curso ${assignment.course}` : 'Asiento disponible', x + 35.5, y + 17, { align: 'center', maxWidth: 49 });
+    pdf.text(String(seat.label || seat.id), center, y + 8, { align: 'center', maxWidth: 49 });
+
+    pdf.setTextColor(51, 65, 85);
+    drawLabelText(pdf, assignment?.course ? `Curso ${assignment.course}` : 'Asiento disponible', center, y + 13.5, 10, 8);
+    if (assignment?.ownerName) {
+      pdf.setTextColor(15, 23, 42);
+      drawLabelText(pdf, assignment.ownerName, center, y + 21, 11.5, 9);
+    }
+
     pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(6.5);
-    if (assignment?.ownerName) pdf.text(pdf.splitTextToSize(assignment.ownerName, 49), x + 35.5, y + 22, { align: 'center' });
+    pdf.setTextColor(71, 85, 105);
     const footer = `${venue?.name || 'Recinto'} · ${event?.name || 'Evento'}`;
-    pdf.text(pdf.splitTextToSize(footer, 49), x + 35.5, y + 30, { align: 'center' });
+    drawLabelText(pdf, footer, center, y + 29, 6.5, 6);
   });
 
   pdf.setProperties({

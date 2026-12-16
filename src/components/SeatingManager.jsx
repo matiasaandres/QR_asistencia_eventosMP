@@ -666,7 +666,7 @@ export default function SeatingManager({ organization, event, students, venues, 
     setGeneratingMap(true);
     setMessage('');
     try {
-      await downloadSeatMapPdf({ venue: storedVenue, seatPlan, event });
+      await downloadSeatMapPdf({ venue: storedVenue, seatPlan, event, students });
       setMessage('Plano PDF descargado en Carta horizontal.');
     } catch (error) {
       setMessage(error?.message || 'No fue posible generar el plano PDF.');
@@ -718,7 +718,7 @@ export default function SeatingManager({ organization, event, students, venues, 
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div>
             <h2 className="text-sm font-black text-slate-950">Plano del evento</h2>
-            <p className="mt-1 text-xs text-slate-600">Una hoja Carta horizontal por planta, con filas, números y colores por curso.</p>
+            <p className="mt-1 text-xs text-slate-600">Carta horizontal por planta, con colores por curso y una lista de alumnos y sus asientos asignados.</p>
           </div>
           <button type="button" onClick={handleDownloadMap} disabled={generatingMap || saving}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-sky-600 disabled:opacity-50">

@@ -1,4 +1,4 @@
-import { buildSeatLegend, formatSeatNumber } from './seatingPolicy.js';
+import { buildSeatLegend, formatSeatNumber, getAllSeats } from './seatingPolicy.js';
 import { safeFilePart } from './qrArchive.js';
 
 const landmarkColors = {
@@ -144,7 +144,11 @@ function drawFloor(pdf, floor, venue, assignments, event) {
     pdf.text(line[0], lx + 7, ly, {});
   });
   drawLegend(legendItems.slice(0, 24), height - 12 - legendRows * 7);
-  centerText('Fila y número según la etiqueta PDF · Plano esquemático', width / 2, height - 6, 8, '#475569');
+  const hasIndividualAssignments = seats.some(({ seat }) => assignments[seat.id]?.ownerId);
+  const footer = hasIndividualAssignments
+    ? 'Fila y número según la etiqueta PDF · Plano esquemático'
+    : 'Fila y número según la etiqueta PDF · Esta planta no tiene sillas asignadas a alumnos o familias';
+  centerText(footer, width / 2, height - 6, 8, '#475569');
   for (let start = 24; start < legendItems.length; start += 100) {
     pdf.addPage();
     centerText('Leyenda · ' + floor.name, width / 2, 16, 14);
@@ -152,17 +156,108 @@ function drawFloor(pdf, floor, venue, assignments, event) {
   }
 }
 
+function buildOwnerRows(seats, assignments, students) {
+  const profiles = new Map(students.map((student) => [student.id, student]));
+  const families = new Map();
+  for (const student of students) {
+    if (!student.familyId || !student.name) continue;
+    const members = families.get(student.familyId) || [];
+    members.push(student.name);
+    families.set(student.familyId, members);
+  }
+  const groups = new Map();
+  for (const seat of seats) {
+    const assignment = assignments[seat.id];
+    if (!assignment?.ownerId) continue;
+    const { ownerId, ownerType, course } = assignment;
+    const key = JSON.stringify([ownerType, ownerId, course]);
+    const owner = groups.get(key);
+    if (owner) {
+      owner.codes.push(seat.label || seat.id);
+      continue;
+    }
+    const members = ownerType === 'family' ? families.get(ownerId) : [];
+    const name = ownerType === 'family'
+      ? members?.join(' / ') || assignment.ownerName || 'Familia ' + ownerId
+      : profiles.get(ownerId)?.name || assignment.ownerName || ownerId;
+    groups.set(key, { name, course, codes: [seat.label || seat.id] });
+  }
+  return [...groups.values()].sort((a, b) => a.course.localeCompare(b.course, 'es', { numeric: true })
+    || a.name.localeCompare(b.name, 'es'));
+}
+
+function drawOwnerList(pdf, rows, eventName, pendingSeats) {
+  if (!rows.length) return;
+  const width = pdf.internal.pageSize.getWidth();
+  const height = pdf.internal.pageSize.getHeight();
+  const columns = [12, 94, 137];
+  const columnWidths = [77, 38, width - 150];
+  const lineHeight = 4.2;
+  const firstRow = 43;
+  let y = firstRow;
+
+  const newPage = () => {
+    pdf.addPage();
+    pdf.setTextColor('#0f172a');
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(17);
+    pdf.text('Asientos por alumno o familia', 12, 15);
+    pdf.setFontSize(9);
+    pdf.setFont('helvetica', 'normal');
+    const subtitle = pdf.splitTextToSize(eventName, width - 24);
+    pdf.text(subtitle.slice(0, 2), 12, 21);
+    if (pendingSeats) {
+      pdf.text(pendingSeats + ' sillas reservadas por curso aún pendientes de asignar.', 12, 32);
+    }
+    pdf.setFillColor('#e2e8f0');
+    pdf.rect(10, 35, width - 20, 7, 'F');
+    pdf.setFont('helvetica', 'bold');
+    ['Alumno o familia', 'Curso', 'Códigos en las etiquetas'].forEach((label, index) => pdf.text(label, columns[index], 40));
+    y = firstRow;
+  };
+
+  newPage();
+  for (const row of rows) {
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(9);
+    const values = [row.name, row.course, row.codes.join(', ')];
+    const cells = values.map((value, index) => {
+      pdf.setFont('helvetica', index === 2 ? 'bold' : 'normal');
+      return pdf.splitTextToSize(String(value || ''), columnWidths[index]);
+    });
+    const lines = Math.max(...cells.map((cell) => cell.length));
+    const maxLines = Math.floor((height - 12 - firstRow - 4) / lineHeight);
+    for (let start = 0; start < lines; start += maxLines) {
+      const rowHeight = Math.min(lines - start, maxLines) * lineHeight + 4;
+      if (y + rowHeight > height - 12) newPage();
+      cells.forEach((cell, index) => {
+        pdf.setFont('helvetica', index === 2 ? 'bold' : 'normal');
+        if (start >= cell.length) return;
+        pdf.text(cell.slice(start, start + maxLines), columns[index], y + 4, { lineHeightFactor: lineHeight / (9 * 25.4 / 72) });
+      });
+      y += rowHeight;
+      pdf.setDrawColor('#cbd5e1');
+      pdf.setLineWidth(0.2);
+      pdf.line(10, y, width - 10, y);
+    }
+  }
+}
+
 /** Genera el mapa del evento, con una hoja Carta horizontal por planta. */
-export async function createSeatMapPdf({ venue, seatPlan, event } = {}) {
+export async function createSeatMapPdf({ venue, seatPlan, event, students = [] } = {}) {
   const floors = (venue?.floors || []).filter((floor) => floor.sections.some((section) => section.seats.length));
   if (!floors.length) throw new Error('El recinto no contiene asientos para exportar.');
   const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'letter', compress: true });
   pdf.setProperties({ title: 'Plano de asientos - ' + (event?.name || venue.name) });
+  const assignments = seatPlan?.assignments || {};
   floors.forEach((floor, index) => {
     if (index) pdf.addPage();
-    drawFloor(pdf, floor, venue, seatPlan?.assignments || {}, event);
+    drawFloor(pdf, floor, venue, assignments, event);
   });
+  const seats = getAllSeats(venue);
+  const pending = seats.filter(({ id }) => assignments[id]?.course && !assignments[id]?.ownerId).length;
+  drawOwnerList(pdf, buildOwnerRows(seats, assignments, students), event?.name || venue.name, pending);
   return new Uint8Array(pdf.output('arraybuffer'));
 }
 

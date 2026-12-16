@@ -360,6 +360,77 @@ export function createSchoolVenue({ name, spaceType = 'multicancha', widthMeters
     stage: { label: String(stageLabel || 'Escenario').trim().slice(0, 60), position: safeStage }, floors: [floor] });
 }
 
+/** Recupera las opciones de edición a partir de un recinto guardado. */
+export function getVenueEditSettings(venue) {
+  const floor = venue.floors[0];
+  const section = floor?.sections[0];
+  const aisles = section?.layout?.aisles;
+  const landmarks = floor?.layout?.landmarks || [];
+  const stagePosition = venue.stage.position;
+  const showTables = landmarks.some((item) => item.type === 'tables');
+  const layout = section?.layout;
+  let chairPosition = 'center';
+  if (floor?.layout && layout?.seatPositions?.length) {
+    const leftSpace = layout.x - 40 - (stagePosition === 'left' ? 94 : 0) - (showTables ? 172 : 0);
+    const rightSpace = floor.layout.width - layout.x - layout.width - 40 - (stagePosition === 'right' ? 94 : 0);
+    const topSpace = layout.y - 48 - (stagePosition === 'top' ? 82 : 0);
+    const gridHeight = Math.max(...layout.seatPositions.map((seat) => seat.y)) + layout.seatSize;
+    const bottomSpace = floor.layout.height - layout.y - gridHeight - 44 - (stagePosition === 'bottom' ? 82 : 0);
+    if (leftSpace <= 1 && rightSpace > 2) chairPosition = 'left';
+    else if (rightSpace <= 1 && leftSpace > 2) chairPosition = 'right';
+    else if (topSpace <= 1 && bottomSpace > 2) chairPosition = 'top';
+    else if (bottomSpace <= 1 && topSpace > 2) chairPosition = 'bottom';
+  }
+  return {
+    name: venue.name,
+    spaceType: venue.spaceType || 'multicancha',
+    widthMeters: venue.dimensions?.widthMeters ?? 20,
+    lengthMeters: venue.dimensions?.lengthMeters ?? 36,
+    rows: section?.rows?.length || 8,
+    seatsPerRow: section?.columns || 12,
+    rowLabelStyle: section?.rows?.every((row) => /^\d+$/.test(row)) ? 'numbers' : 'letters',
+    sectionName: section?.name || 'Sillas',
+    stageLabel: landmarks.find((item) => item.type === 'stage')?.label || venue.stage.label,
+    stagePosition,
+    chairPosition,
+    verticalAisles: aisles?.afterColumns.length ?? 0,
+    horizontalAisles: aisles?.afterRows.length ?? 0,
+    aisleWidthMeters: aisles?.widthMeters ?? 1.2,
+    showCourt: landmarks.some((item) => item.type === 'court'),
+    showTables
+  };
+}
+
+/** Aplica la configuración a la misma ficha del recinto. */
+export function editVenueSettings(venue, settings) {
+  const previous = getVenueEditSettings(venue);
+  const textFields = ['name', 'sectionName', 'stageLabel'];
+  const changesLayout = venue.templateKey === 'school-space' && Object.keys(previous).some((key) =>
+    !textFields.includes(key) && String(previous[key]) !== String(settings[key]));
+  const layout = changesLayout ? createSchoolVenue(settings) : {
+    ...venue,
+    name: settings.name,
+    stage: { ...venue.stage, label: settings.stageLabel },
+    floors: venue.floors.map((floor, floorIndex) => ({
+      ...floor,
+      sections: floor.sections.map((section, index) => floorIndex === 0 && index === 0
+        ? { ...section, name: settings.sectionName.trim().slice(0, 80) || section.name } : section),
+      ...(floor.layout ? { layout: {
+        ...floor.layout,
+        landmarks: floor.layout.landmarks.map((landmark) =>
+          landmark.type === 'stage' && settings.stageLabel !== previous.stageLabel
+            ? { ...landmark, label: settings.stageLabel.trim().slice(0, 60) || landmark.label } : landmark)
+      } } : {})
+    }))
+  };
+  return normalizeVenue({
+    ...layout,
+    id: venue.id,
+    createdAt: venue.createdAt,
+    updatedAt: new Date().toISOString()
+  });
+}
+
 /** Mueve un elemento del plano; los pasillos se ajustan entre asientos sin cambiar sus IDs. */
 export function moveVenueElement(venue, floorId, landmarkId, x, y) {
   const floor = venue?.floors?.find((item) => item.id === floorId);
@@ -469,7 +540,7 @@ export function addVenueElement(venue, floorId, type, x, y) {
   if (nextSection.layout.x + nextSection.layout.width > floor.layout.width - 10
     || (vertical ? false : layout.y + Math.max(...layout.seatPositions.map((position) => position.y))
       + layout.seatSize + aisleWidth > floor.layout.height - 10)) {
-    throw new Error('No cabe otro pasillo en este plano. Reduce sillas o amplía el recinto al crear uno nuevo.');
+    throw new Error('No cabe otro pasillo en este plano. Reduce sillas o amplía las medidas en Editar recinto.');
   }
   const marker = { id, type: 'aisle', label: `Pasillo ${floor.layout.landmarks.filter((item) => item.type === 'aisle').length + 1}`,
     x: vertical ? layout.x : layout.x,

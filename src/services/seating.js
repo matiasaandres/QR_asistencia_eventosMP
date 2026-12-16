@@ -3,9 +3,9 @@
  * Delega las reglas de normalización y asignación en seatingPolicy.js.
  */
 
-import { collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, onSnapshot, setDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, onSnapshot, runTransaction, setDoc } from 'firebase/firestore';
 import { initFirebase } from './firebase.js';
-import { createEmptySeatPlan, normalizeSeatPlan, normalizeVenue } from './seatingPolicy.js';
+import { createEmptySeatPlan, normalizeSeatPlan, normalizeVenue, getAllSeats } from './seatingPolicy.js';
 
 /** Construye la clave local de establecimientos.
  * @param {string} organizationId Organización.
@@ -65,12 +65,40 @@ export function subscribeToVenues(organizationId, onUpdate) {
  * @param {object} venue Establecimiento.
  * @returns {Promise<object>} Establecimiento guardado.
  */
-export async function saveVenue(organizationId, venue) {
+export async function saveVenue(organizationId, venue, { previousVenue, localEventIds = [] } = {}) {
   const normalized = normalizeVenue(venue);
   const { db, isConfigured } = initFirebase();
+  const seatIds = new Set(getAllSeats(normalized).map((seat) => seat.id));
+  const removesSeats = previousVenue && getAllSeats(previousVenue).some((seat) => !seatIds.has(seat.id));
+  const assertCompatible = (plan) => {
+    if (plan?.venueId === normalized.id && Object.keys(plan.assignments || {}).some((id) => !seatIds.has(id))) {
+      throw new Error('Un evento usa sillas que desaparecerían con este cambio. Libera esas reservas antes de guardar.');
+    }
+  };
+
   if (isConfigured && db) {
-    await setDoc(doc(db, 'organizations', organizationId, 'venues', normalized.id), normalized);
+    const ref = doc(db, 'organizations', organizationId, 'venues', normalized.id);
+    if (previousVenue) {
+      const events = removesSeats ? await getDocsFromServer(collection(db, 'organizations', organizationId, 'events')) : null;
+      await runTransaction(db, async (transaction) => {
+        const current = await transaction.get(ref);
+        if (!current.exists() || (current.data().updatedAt && current.data().updatedAt !== previousVenue.updatedAt)) {
+          throw new Error('El recinto cambió mientras lo editabas. Abre el formulario nuevamente.');
+        }
+        if (events) {
+          const plans = await Promise.all(events.docs.map((event) =>
+            transaction.get(doc(event.ref, 'seatPlans', 'current'))));
+          plans.forEach((plan) => assertCompatible(plan.data()));
+        }
+        transaction.set(ref, normalized);
+      });
+    } else {
+      await setDoc(ref, normalized);
+    }
+  } else if (removesSeats) {
+    localEventIds.forEach((eventId) => assertCompatible(readLocal(planKey(organizationId, eventId), null)));
   }
+
   const venues = readLocal(venueKey(organizationId), []);
   writeLocal(venueKey(organizationId), [...venues.filter((item) => item.id !== normalized.id), normalized]);
   return normalized;
@@ -130,7 +158,19 @@ export async function saveSeatPlan(organizationId, eventId, plan) {
   const normalized = normalizeSeatPlan({ ...plan, eventId, updatedAt: new Date().toISOString() }, eventId);
   const { db, isConfigured } = initFirebase();
   if (isConfigured && db) {
-    await setDoc(doc(db, 'organizations', organizationId, 'events', eventId, 'seatPlans', 'current'), normalized);
+    const ref = doc(db, 'organizations', organizationId, 'events', eventId, 'seatPlans', 'current');
+    if (normalized.venueId) {
+      await runTransaction(db, async (transaction) => {
+        const venue = await transaction.get(doc(db, 'organizations', organizationId, 'venues', normalized.venueId));
+        const validSeats = new Set(getAllSeats(venue.data()).map((seat) => seat.id));
+        if (!venue.exists() || Object.keys(normalized.assignments).some((id) => !validSeats.has(id))) {
+          throw new Error('El recinto cambió. Vuelve a seleccionar los asientos.');
+        }
+        transaction.set(ref, normalized);
+      });
+    } else {
+      await setDoc(ref, normalized);
+    }
   }
   writeLocal(planKey(organizationId, eventId), normalized);
   return normalized;

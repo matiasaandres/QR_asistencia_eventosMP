@@ -10,6 +10,8 @@ import {
   createEmptySeatPlan,
   createGridVenue,
   createSchoolVenue,
+  editVenueSettings,
+  getVenueEditSettings,
   createVisualVenue,
   getAllSeats,
   moveVenueElement,
@@ -279,4 +281,22 @@ test('la leyenda cuenta reservas por curso y color, y las sillas disponibles de 
     ['Kínder B', '#2563eb', 1],
     ['Disponible', '#e2e8f0', 1]
   ]);
+});
+
+test('editar un recinto conserva su identidad y los códigos de las sillas que permanecen', () => {
+  const venue = createSchoolVenue({
+    name: 'Multicancha', widthMeters: 20, lengthMeters: 36, rows: 6, seatsPerRow: 12,
+    chairPosition: 'bottom', stagePosition: 'top'
+  });
+  const settings = getVenueEditSettings(venue);
+  assert.equal(settings.chairPosition, 'bottom');
+  const renamed = editVenueSettings(venue, { ...settings, name: 'Multicancha principal' });
+  assert.equal(renamed.id, venue.id);
+  assert.deepEqual(renamed.floors, venue.floors);
+  const expanded = editVenueSettings(venue, { ...settings, widthMeters: 24, rows: 7 });
+  assert.equal(expanded.id, venue.id);
+  assert.equal(expanded.createdAt, venue.createdAt);
+  assert.equal(getAllSeats(expanded).length, 84);
+  const codes = new Set(getAllSeats(expanded).map((seat) => seat.id));
+  assert.ok(getAllSeats(venue).every((seat) => codes.has(seat.id)));
 });

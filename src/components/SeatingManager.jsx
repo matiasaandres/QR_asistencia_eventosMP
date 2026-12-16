@@ -16,6 +16,8 @@ import {
   createCcbbVenue,
   createEmptySeatPlan,
   createSchoolVenue,
+  editVenueSettings,
+  getVenueEditSettings,
   CHAIR_POSITIONS,
   formatSeatNumber,
   getAllSeats,
@@ -185,23 +187,25 @@ function SpatialFloorMap({ floor, assignments, selectedSeats, onToggle, onDragSt
  * @param {object} props Callbacks de creación y cierre.
  * @returns {JSX.Element} Formulario de establecimiento.
  */
-function VenueCreator({ onCreate, onClose }) {
-  const [name, setName] = useState('');
-  const [spaceType, setSpaceType] = useState('multicancha');
-  const [widthMeters, setWidthMeters] = useState(20);
-  const [lengthMeters, setLengthMeters] = useState(36);
-  const [rows, setRows] = useState(8);
-  const [seatsPerRow, setSeatsPerRow] = useState(12);
-  const [rowLabelStyle, setRowLabelStyle] = useState('letters');
-  const [sectionName, setSectionName] = useState('Sillas');
-  const [stageLabel, setStageLabel] = useState('Escenario');
-  const [stagePosition, setStagePosition] = useState('top');
-  const [chairPosition, setChairPosition] = useState('center');
-  const [verticalAisles, setVerticalAisles] = useState(1);
-  const [horizontalAisles, setHorizontalAisles] = useState(0);
-  const [aisleWidthMeters, setAisleWidthMeters] = useState(1.2);
-  const [showCourt, setShowCourt] = useState(true);
-  const [showTables, setShowTables] = useState(false);
+function VenueCreator({ onCreate, onClose, existingVenue, venues = [], onSelectVenue, saving = false }) {
+  const settings = existingVenue ? getVenueEditSettings(existingVenue) : null;
+  const canEditLayout = !existingVenue || existingVenue.templateKey === 'school-space';
+  const [name, setName] = useState(settings?.name ?? '');
+  const [spaceType, setSpaceType] = useState(settings?.spaceType ?? 'multicancha');
+  const [widthMeters, setWidthMeters] = useState(settings?.widthMeters ?? 20);
+  const [lengthMeters, setLengthMeters] = useState(settings?.lengthMeters ?? 36);
+  const [rows, setRows] = useState(settings?.rows ?? 8);
+  const [seatsPerRow, setSeatsPerRow] = useState(settings?.seatsPerRow ?? 12);
+  const [rowLabelStyle, setRowLabelStyle] = useState(settings?.rowLabelStyle ?? 'letters');
+  const [sectionName, setSectionName] = useState(settings?.sectionName ?? 'Sillas');
+  const [stageLabel, setStageLabel] = useState(settings?.stageLabel ?? 'Escenario');
+  const [stagePosition, setStagePosition] = useState(settings?.stagePosition ?? 'top');
+  const [chairPosition, setChairPosition] = useState(settings?.chairPosition ?? 'center');
+  const [verticalAisles, setVerticalAisles] = useState(settings?.verticalAisles ?? 1);
+  const [horizontalAisles, setHorizontalAisles] = useState(settings?.horizontalAisles ?? 0);
+  const [aisleWidthMeters, setAisleWidthMeters] = useState(settings?.aisleWidthMeters ?? 1.2);
+  const [showCourt, setShowCourt] = useState(settings?.showCourt ?? true);
+  const [showTables, setShowTables] = useState(settings?.showTables ?? false);
   const [error, setError] = useState('');
   const changeType = (id) => {
     const selected = SCHOOL_SPACE_TYPES.find((item) => item.id === id);
@@ -221,39 +225,45 @@ function VenueCreator({ onCreate, onClose }) {
   const previewRows = Math.min(8, Math.max(1, Number(rows) || 1));
   const previewColumns = Math.min(12, Math.max(1, Number(seatsPerRow) || 1));
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/70 p-4" role="dialog" aria-modal="true" aria-labelledby="venue-title">
-      <form className="my-6 w-full max-w-5xl space-y-5 rounded-2xl bg-white p-6 shadow-2xl" onSubmit={(event) => {
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/70 p-4" role="dialog" aria-modal="true" aria-labelledby="venue-title">
+      <form className="my-6 w-full max-w-5xl space-y-5 rounded-2xl bg-white p-6 shadow-2xl" onSubmit={async (event) => {
         event.preventDefault();
-        if (name.trim().length < 2) return;
+        if (saving || name.trim().length < 2) return;
         try {
           setError('');
-          onCreate(createSchoolVenue({ name, spaceType, widthMeters, lengthMeters, rows, seatsPerRow,
+          const values = { name, spaceType, widthMeters, lengthMeters, rows, seatsPerRow,
             rowLabelStyle, sectionName, stageLabel, stagePosition, chairPosition, showCourt, showTables,
-            verticalAisles, horizontalAisles, aisleWidthMeters }));
+            verticalAisles, horizontalAisles, aisleWidthMeters };
+          await onCreate(existingVenue ? editVenueSettings(existingVenue, values) : createSchoolVenue(values));
         } catch (createError) {
           setError(createError.message);
         }
       }}>
         <div className="flex items-start justify-between gap-4">
-          <div><h2 id="venue-title" className="text-xl font-black text-slate-900">Nuevo recinto escolar</h2><p className="text-xs text-slate-500">1. Elige un espacio · 2. Indica sus medidas · 3. Distribuye sillas y elementos. Luego podrás asignar los asientos a cursos y familias.</p></div>
-          <button type="button" onClick={onClose} aria-label="Cerrar"><X className="h-5 w-5 text-slate-500" /></button>
+          <div><h2 id="venue-title" className="text-xl font-black text-slate-900">{existingVenue ? "Editar recinto" : "Nuevo recinto escolar"}</h2><p className="text-xs text-slate-500">{existingVenue ? "Los cambios se aplican a los eventos que usan este recinto." : "Configura las medidas, las sillas y los elementos del plano."}</p></div>
+          <button type="button" onClick={onClose} disabled={saving} aria-label="Cerrar"><X className="h-5 w-5 text-slate-500" /></button>
         </div>
+        {existingVenue && <label className="block text-xs font-bold text-slate-700">Recinto guardado
+          <select value={existingVenue.id} onChange={(event) => onSelectVenue(event.target.value)} disabled={saving} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
+            {venues.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>}
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.9fr)]">
         <div className="space-y-4">
         <label className="block text-xs font-bold text-slate-700">Tipo de espacio
-          <select value={spaceType} onChange={(event) => changeType(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
+          <select disabled={!canEditLayout} value={spaceType} onChange={(event) => changeType(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
             {SCHOOL_SPACE_TYPES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
           </select>
         </label>
         <label className="block text-xs font-bold text-slate-700">Nombre del recinto
-          <input autoFocus required minLength={2} value={name} onChange={(event) => setName(event.target.value)} placeholder="Ej. Multicancha principal" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+          <input autoFocus required minLength={2} maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="Ej. Multicancha principal" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
         </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs font-bold text-slate-700">Ancho (metros)
-            <input type="number" min="5" max="150" step="0.1" required value={widthMeters} onChange={(event) => setWidthMeters(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+            <input type="number" min="5" max="150" step="0.1" required disabled={!canEditLayout} value={widthMeters} onChange={(event) => setWidthMeters(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
           </label>
           <label className="text-xs font-bold text-slate-700">Largo (metros)
-            <input type="number" min="5" max="150" step="0.1" required value={lengthMeters} onChange={(event) => setLengthMeters(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+            <input type="number" min="5" max="150" step="0.1" required disabled={!canEditLayout} value={lengthMeters} onChange={(event) => setLengthMeters(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
           </label>
         </div>
         <label className="block text-xs font-bold text-slate-700">Nombre del sector
@@ -261,49 +271,50 @@ function VenueCreator({ onCreate, onClose }) {
         </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs font-bold text-slate-700">Filas
-            <input type="number" min="1" max="30" value={rows} onChange={(event) => setRows(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+            <input type="number" min="1" max="30" disabled={!canEditLayout} value={rows} onChange={(event) => setRows(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
           </label>
           <label className="text-xs font-bold text-slate-700">Asientos por fila
-            <input type="number" min="1" max="30" value={seatsPerRow} onChange={(event) => setSeatsPerRow(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+            <input type="number" min="1" max="30" disabled={!canEditLayout} value={seatsPerRow} onChange={(event) => setSeatsPerRow(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
           </label>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs font-bold text-slate-700">Etiquetas de fila
-            <select value={rowLabelStyle} onChange={(event) => setRowLabelStyle(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"><option value="letters">Letras: A, B, C</option><option value="numbers">Números: 1, 2, 3</option></select>
+            <select disabled={!canEditLayout} value={rowLabelStyle} onChange={(event) => setRowLabelStyle(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"><option value="letters">Letras: A, B, C</option><option value="numbers">Números: 1, 2, 3</option></select>
           </label>
           <label className="text-xs font-bold text-slate-700">Ubicación del escenario
-            <select value={stagePosition} onChange={(event) => setStagePosition(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">{STAGE_POSITIONS.map((position) => <option key={position} value={position}>{position === 'none' ? 'Sin escenario' : position === 'top' ? 'Arriba' : position === 'bottom' ? 'Abajo' : position === 'left' ? 'Izquierda' : 'Derecha'}</option>)}</select>
+            <select disabled={!canEditLayout} value={stagePosition} onChange={(event) => setStagePosition(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">{STAGE_POSITIONS.map((position) => <option key={position} value={position}>{position === 'none' ? 'Sin escenario' : position === 'top' ? 'Arriba' : position === 'bottom' ? 'Abajo' : position === 'left' ? 'Izquierda' : 'Derecha'}</option>)}</select>
           </label>
         </div>
         <label className="block text-xs font-bold text-slate-700">Texto del escenario
-          <input value={stageLabel} onChange={(event) => setStageLabel(event.target.value)} disabled={stagePosition === 'none'} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm disabled:bg-slate-100" />
+          <input maxLength={60} value={stageLabel} onChange={(event) => setStageLabel(event.target.value)} disabled={stagePosition === 'none'} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm disabled:bg-slate-100" />
         </label>
         <label className="block text-xs font-bold text-slate-700">Ubicación del bloque de sillas
-          <select value={chairPosition} onChange={(event) => setChairPosition(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
+          <select disabled={!canEditLayout} value={chairPosition} onChange={(event) => setChairPosition(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
             {CHAIR_POSITIONS.map((position) => <option key={position} value={position}>{position === 'center' ? 'Centro' : position === 'top' ? 'Cerca de arriba' : position === 'bottom' ? 'Cerca de abajo' : position === 'left' ? 'A la izquierda' : 'A la derecha'}</option>)}
           </select>
         </label>
         <div className="flex flex-wrap gap-4 rounded-xl bg-slate-50 p-3 text-xs font-bold text-slate-700">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={showCourt} onChange={(event) => setShowCourt(event.target.checked)} /> Dibujar multicancha</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={showTables} onChange={(event) => setShowTables(event.target.checked)} /> Área de mesas</label>
+          <label className="flex items-center gap-2"><input type="checkbox" disabled={!canEditLayout} checked={showCourt} onChange={(event) => setShowCourt(event.target.checked)} /> Dibujar multicancha</label>
+          <label className="flex items-center gap-2"><input type="checkbox" disabled={!canEditLayout} checked={showTables} onChange={(event) => setShowTables(event.target.checked)} /> Área de mesas</label>
         </div>
         <fieldset className="rounded-xl border border-sky-200 bg-sky-50 p-3">
           <legend className="px-1 text-xs font-black text-sky-950">Pasillos entre las sillas</legend>
           <p className="mb-3 text-[11px] text-sky-800">Se reparten entre columnas o filas. Después puedes moverlos en el plano.</p>
           <div className="grid grid-cols-3 gap-2">
             <label className="text-[11px] font-bold text-slate-700">Entre columnas
-              <input type="number" min="0" max="4" value={verticalAisles} onChange={(event) => setVerticalAisles(event.target.value)} className="mt-1 w-full rounded-lg border border-sky-200 p-2 text-sm" />
+              <input type="number" min="0" max="4" disabled={!canEditLayout} value={verticalAisles} onChange={(event) => setVerticalAisles(event.target.value)} className="mt-1 w-full rounded-lg border border-sky-200 p-2 text-sm" />
             </label>
             <label className="text-[11px] font-bold text-slate-700">Entre filas
-              <input type="number" min="0" max="3" value={horizontalAisles} onChange={(event) => setHorizontalAisles(event.target.value)} className="mt-1 w-full rounded-lg border border-sky-200 p-2 text-sm" />
+              <input type="number" min="0" max="3" disabled={!canEditLayout} value={horizontalAisles} onChange={(event) => setHorizontalAisles(event.target.value)} className="mt-1 w-full rounded-lg border border-sky-200 p-2 text-sm" />
             </label>
             <label className="text-[11px] font-bold text-slate-700">Ancho (m)
-              <input type="number" min="0.8" max="4" step="0.1" value={aisleWidthMeters} onChange={(event) => setAisleWidthMeters(event.target.value)} className="mt-1 w-full rounded-lg border border-sky-200 p-2 text-sm" />
+              <input type="number" min="0.8" max="4" step="0.1" disabled={!canEditLayout} value={aisleWidthMeters} onChange={(event) => setAisleWidthMeters(event.target.value)} className="mt-1 w-full rounded-lg border border-sky-200 p-2 text-sm" />
             </label>
           </div>
         </fieldset>
+        {existingVenue && canEditLayout && <p className="text-xs text-slate-600">Cambiar las medidas, las filas o la distribución vuelve a generar el plano. Puedes ajustar la posición de los elementos desde el maquetador después de guardar.</p>}
         {error && <p role="alert" className="rounded-lg bg-rose-50 p-2 text-xs font-bold text-rose-800">{error}</p>}
-        <button type="submit" disabled={name.trim().length < 2} className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 py-2.5 text-sm font-black text-white disabled:bg-slate-300"><Plus className="h-4 w-4" />Crear establecimiento</button>
+        <button type="submit" disabled={saving || name.trim().length < 2} className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 py-2.5 text-sm font-black text-white disabled:bg-slate-300"><Save className="h-4 w-4" />{saving ? "Guardando…" : existingVenue ? "Guardar cambios" : "Crear establecimiento"}</button>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
           <p className="mb-3 text-xs font-black uppercase tracking-wider text-slate-500">Previsualización</p>
@@ -350,6 +361,7 @@ export default function SeatingManager({ organization, event, students, venues, 
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [showCreator, setShowCreator] = useState(false);
+  const [venueToEdit, setVenueToEdit] = useState(null);
   const [editingLayout, setEditingLayout] = useState(false);
   const [draftVenue, setDraftVenue] = useState(null);
   const [labelScope, setLabelScope] = useState('all');
@@ -520,6 +532,22 @@ export default function SeatingManager({ organization, event, students, venues, 
       setMessage(`Establecimiento “${stored.name}” creado y seleccionado. Ya puedes arrastrar elementos en el maquetador.`);
     } catch (error) {
       setMessage(error?.message || 'No fue posible crear el establecimiento.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleEditVenue = async (updated) => {
+    setSaving(true);
+    try {
+      const saved = await onSaveVenue(updated, venueToEdit);
+      if (saved.id === storedVenue?.id) {
+        draftVenueRef.current = null;
+        setDraftVenue(null);
+        setSelectedSeats([]);
+      }
+      setVenueToEdit(null);
+      setMessage(`Recinto “${saved.name}” actualizado.`);
     } finally {
       setSaving(false);
     }
@@ -704,6 +732,9 @@ export default function SeatingManager({ organization, event, students, venues, 
           </select>
           {!venues.some((item) => item.templateKey === 'ccbb-2026') && <button onClick={addCcbb} className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-black text-sky-800">Agregar CCBB</button>}
           <button onClick={() => setShowCreator(true)} className="flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-black text-slate-700"><Plus className="h-4 w-4" />Otro recinto</button>
+          <button type="button" onClick={() => setVenueToEdit(storedVenue || venues[0])} disabled={saving} className="flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-black text-sky-800 disabled:opacity-50">
+            Editar recinto
+          </button>
           {venue?.templateKey === 'school-space' && <button type="button" onClick={openLayoutEditor} className="flex items-center gap-1 rounded-xl bg-amber-500 px-3 py-2 text-xs font-black text-white shadow-sm"><MousePointer2 className="h-4 w-4" />Maquetador · arrastrar y soltar</button>}
           {venue && <button type="button" onClick={handleDeleteVenue} disabled={saving} className="flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-black text-rose-800 disabled:opacity-50"><Trash2 className="h-4 w-4" />Eliminar recinto</button>}
         </div>
@@ -824,6 +855,8 @@ export default function SeatingManager({ organization, event, students, venues, 
           </section>
         </div>
       </>}
+      {venueToEdit && <VenueCreator key={venueToEdit.id} existingVenue={venueToEdit} venues={venues} onSelectVenue={(id) => setVenueToEdit(venues.find((item) => item.id === id) || null)}
+        onCreate={handleEditVenue} onClose={() => setVenueToEdit(null)} saving={saving} />}
       {showCreator && <VenueCreator onCreate={handleCreateVenue} onClose={() => setShowCreator(false)} />}
     </div>
   );

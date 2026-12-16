@@ -718,7 +718,7 @@ export default function SeatingManager({ organization, event, students, venues, 
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div>
             <h2 className="text-sm font-black text-slate-950">Plano del evento</h2>
-            <p className="mt-1 text-xs text-slate-600">Carta horizontal por planta, con colores por curso y una lista de alumnos y sus asientos asignados.</p>
+            <p className="mt-1 text-xs text-slate-600">Carta horizontal con el plano general y una guía visual por bloques para pegar las etiquetas.</p>
           </div>
           <button type="button" onClick={handleDownloadMap} disabled={generatingMap || saving}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-sky-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-sky-600 disabled:opacity-50">

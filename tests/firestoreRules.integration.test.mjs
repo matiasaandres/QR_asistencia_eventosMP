@@ -336,6 +336,24 @@ rulesTest('protege la nómina maestra y permite que los miembros la consulten', 
   }));
 });
 
+rulesTest('el administrador puede deshabilitar y reactivar una ficha antigua sin tocar su asistencia', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), studentPath), {
+      studentId, maxCapacity: 2, enteredCount: 2, insideCount: 3
+    });
+  });
+  const db = adminDb();
+  const ref = doc(db, studentPath);
+  await assertFails(setDoc(doc(operatorDb(), studentPath), { disabled: true }, { merge: true }));
+  await assertFails(setDoc(ref, { disabled: true, enteredCount: 1 }, { merge: true }));
+  await assertSucceeds(setDoc(ref, { disabled: true }, { merge: true }));
+  assert.equal((await getDoc(ref)).data().disabled, true);
+  await assertSucceeds(setDoc(ref, { disabled: false }, { merge: true }));
+  assert.deepEqual((await getDoc(ref)).data(), {
+    studentId, maxCapacity: 2, enteredCount: 2, insideCount: 3, disabled: false
+  });
+});
+
 rulesTest('permite reducir cupos históricos sin alterar los ingresos', async () => {
   const paths = [studentPath, eventPath + '/families/' + familyId];
   await environment.withSecurityRulesDisabled(async (context) => {

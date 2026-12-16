@@ -510,7 +510,11 @@ service cloud.firestore {
           allow create: if isAdmin() && validStudentCounters(request.resource.data)
             && 'insideCount' in request.resource.data && withinAdmissionLimit(request.resource.data);
           allow update: if (
-            (validOperatorStudentMovement() && preservesAdmissionLimit())
+            (isAdmin()
+              && !resource.data.get('deleted', false)
+              && request.resource.data.disabled is bool
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['disabled']))
+            || (validOperatorStudentMovement() && preservesAdmissionLimit())
             || (isAdmin()
               && request.resource.data.diff(resource.data).affectedKeys()
                 .hasOnly(['studentId', 'rut', 'name', 'rawName', 'course', 'maxCapacity', 'disabled', 'deleted', 'deletedAt', 'familyId', 'familyOwnerId', 'enteredCount', 'insideCount', 'status', 'lastEntryAt', 'lastMovementAt', 'extraGuest', 'lastLogId'])

@@ -5,6 +5,7 @@ import {
   assignSeats,
   autoAssignCourseOwners,
   buildSeatOwners,
+  buildSeatLegend,
   createCcbbVenue,
   createEmptySeatPlan,
   createGridVenue,
@@ -263,4 +264,19 @@ test('distribuye asientos reservados con otra escritura del mismo curso', () => 
     { id: 'A', type: 'student', name: 'Ana', capacity: 1 }
   ]);
   assert.equal(result.plan.assignments[seat.id].ownerId, 'A');
+});
+
+test('la leyenda cuenta reservas por curso y color, y las sillas disponibles de la planta', () => {
+  const seats = ['A-01', 'A-02', 'A-03', 'A-04'].map((id) => ({ id }));
+  const assignments = {
+    'A-01': { course: 'Kínder A', color: '#dc2626' },
+    'A-02': { course: 'Kínder A', color: '#dc2626', ownerId: 'alumno' },
+    'A-03': { course: 'Kínder B', color: '#2563eb' },
+    'B-01': { course: 'Kínder B', color: '#2563eb' }
+  };
+  assert.deepEqual(buildSeatLegend(seats, assignments).map(({ name, color, count }) => [name, color, count]), [
+    ['Kínder A', '#dc2626', 2],
+    ['Kínder B', '#2563eb', 1],
+    ['Disponible', '#e2e8f0', 1]
+  ]);
 });

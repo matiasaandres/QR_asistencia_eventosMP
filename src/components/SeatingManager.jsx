@@ -12,6 +12,7 @@ import {
   addVenueElement,
   autoAssignCourseOwners,
   buildSeatOwners,
+  buildSeatLegend,
   createCcbbVenue,
   createEmptySeatPlan,
   createSchoolVenue,
@@ -375,6 +376,7 @@ export default function SeatingManager({ organization, event, students, venues, 
   const stats = summarizeSeatPlan(seatPlan, venue);
   const floorSeats = useMemo(() => (floor?.sections || []).flatMap((item) => item.seats || []), [floor]);
   const visibleSeats = floor?.layout ? floorSeats : section?.seats || [];
+  const seatLegend = buildSeatLegend(floorSeats, seatPlan?.assignments);
   const courseAssignments = Object.values(seatPlan?.assignments || {}).filter((assignment) => matchesCourse(assignment.course));
   const ownerAssignmentCounts = Object.values(seatPlan?.assignments || {}).reduce((counts, assignment) => {
     if (!assignment.ownerId) return counts;
@@ -806,7 +808,18 @@ export default function SeatingManager({ organization, event, students, venues, 
                 {venue.stage?.position === 'bottom' && <div className="rounded-xl border-2 border-slate-400 bg-slate-100 py-3 text-center text-lg font-black tracking-[0.2em] text-slate-700">{venue.stage.label}</div>}
               </div>
             </div>}
-            <div className="mt-4 flex flex-wrap gap-4 text-[11px] font-bold text-slate-600"><span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-slate-200" />Disponible</span><span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-sky-600" />Curso asignado</span><span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-slate-950" />Punto: familia/alumno asignado</span></div>
+            <div className="mt-4 border-t border-slate-200 pt-3">
+              <h3 className="text-xs font-bold text-slate-700">Asientos por curso en esta planta</h3>
+              <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-xs font-bold text-slate-700">
+                {seatLegend.map(({ key, name, color, count }) => (
+                  <li key={key} className="flex items-center gap-2">
+                    <span aria-hidden="true" className="h-4 w-4 shrink-0 rounded border border-slate-400/50" style={{ backgroundColor: color }} />
+                    {name} ({count})
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-600"><span aria-hidden="true" className="h-2 w-2 rounded-full bg-slate-950" />El punto indica una silla asignada a un alumno o familia.</p>
+            </div>
             <p className="mt-2 text-xs text-slate-600">Cada silla muestra la fila arriba y el número abajo. En la etiqueta PDF, ambos aparecen al final del código.</p>
           </section>
         </div>

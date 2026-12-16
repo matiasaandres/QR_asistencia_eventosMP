@@ -745,6 +745,26 @@ export function getStudentSeats(student, seatPlan, venue) {
     .sort((a, b) => String(a.label || a.id).localeCompare(String(b.label || b.id), 'es'));
 }
 
+export function buildSeatLegend(seats, assignments = {}) {
+  const courses = new Map();
+  let available = 0;
+  for (const seat of seats) {
+    const assignment = assignments[seat.id];
+    if (!assignment?.course) {
+      available += 1;
+      continue;
+    }
+    const key = assignment.course + ':' + assignment.color;
+    const entry = courses.get(key) || { key, name: assignment.course, color: assignment.color, count: 0 };
+    entry.count += 1;
+    courses.set(key, entry);
+  }
+  return [
+    ...[...courses.values()].sort((a, b) => a.name.localeCompare(b.name, 'es')),
+    { key: 'available', name: 'Disponible', color: '#e2e8f0', count: available }
+  ];
+}
+
 /** Resume ocupación, disponibilidad y cursos de un plano.
  * @param {object} plan Plano de asientos.
  * @param {object} venue Establecimiento consultado.

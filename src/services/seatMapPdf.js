@@ -1,4 +1,4 @@
-import { formatSeatNumber } from './seatingPolicy.js';
+import { buildSeatLegend, formatSeatNumber } from './seatingPolicy.js';
 import { safeFilePart } from './qrArchive.js';
 
 const landmarkColors = {
@@ -59,17 +59,7 @@ function drawFloor(pdf, floor, venue, assignments, event) {
     ...landmarks
   ].sort((a, b) => a.y - b.y);
 
-  const legend = new Map();
-  for (const { seat } of seats) {
-    const assignment = assignments[seat.id];
-    const name = assignment?.course || 'Disponible';
-    const color = assignment?.color || '#ffffff';
-    const key = name + ':' + color;
-    const item = legend.get(key) || { name, color, count: 0 };
-    item.count += 1;
-    legend.set(key, item);
-  }
-  const legendItems = [...legend.values()].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  const legendItems = buildSeatLegend(seats.map(({ seat }) => seat), assignments);
   const legendRows = Math.min(6, Math.ceil(legendItems.length / 4));
   const gaps = [];
   const topBound = bounds[0].y;
@@ -127,12 +117,12 @@ function drawFloor(pdf, floor, venue, assignments, event) {
 
   for (const section of sections) {
     for (const { seat, x: seatX, y: seatY, size } of section.seats) {
-      const color = assignments[seat.id]?.color || '#ffffff';
+      const color = assignments[seat.id]?.color || '#e2e8f0';
       const side = size * scale;
       const suffix = seat.row + '-' + formatSeatNumber(seat.number);
       const label = sections.length > 1 ? section.code + '-' + suffix : suffix;
       pdf.setFillColor(color);
-      pdf.setDrawColor(color === '#ffffff' ? '#94a3b8' : color);
+      pdf.setDrawColor(color === '#e2e8f0' ? '#94a3b8' : color);
       pdf.roundedRect(x(seatX), y(seatY), side, side, Math.min(0.7, side / 4), Math.min(0.7, side / 4), 'FD');
       const light = /^#[0-9a-f]{6}$/i.test(color) && [1, 3, 5].reduce((sum, start, index) =>
         sum + parseInt(color.slice(start, start + 2), 16) * [0.299, 0.587, 0.114][index], 0) >= 155;
@@ -145,7 +135,7 @@ function drawFloor(pdf, floor, venue, assignments, event) {
     const lx = 13 + (index % 4) * ((width - 26) / 4);
     const ly = startY + Math.floor(index / 4) * 7;
     pdf.setFillColor(color);
-    pdf.setDrawColor(color === '#ffffff' ? '#94a3b8' : color);
+    pdf.setDrawColor(color === '#e2e8f0' ? '#94a3b8' : color);
     pdf.rect(lx, ly - 3, 4.5, 4.5, 'FD');
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(9);

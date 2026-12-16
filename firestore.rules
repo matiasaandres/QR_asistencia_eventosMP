@@ -71,7 +71,10 @@ service cloud.firestore {
           && data.status in ['active', 'suspended'];
       }
 
-      allow list, get: if isMember();
+      allow get: if isMember();
+      allow list: if platformAdmin() || (signedIn()
+        && request.auth.uid in resource.data.memberUids
+        && resource.data.status == 'active');
       allow create: if platformAdmin()
         && validOrganization(request.resource.data)
         && request.resource.data.memberUids.size() == 1;
@@ -264,8 +267,8 @@ service cloud.firestore {
             && event.archived == false
             && (!('maintenanceState' in event) || event.maintenanceState == '')
             && (!('status' in event) || event.status == 'open')
-            && (event.startsAt == '' || request.time >= event.startsAtTimestamp)
-            && (event.endsAt == '' || request.time < event.endsAtTimestamp);
+            && (event.get('startsAt', '') == '' || request.time >= event.startsAtTimestamp)
+            && (event.get('endsAt', '') == '' || request.time < event.endsAtTimestamp);
         }
 
         function adminMaintenance(operation) {

@@ -6,7 +6,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment
 } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, runTransaction, setDoc, Timestamp, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, query, where, runTransaction, setDoc, Timestamp, writeBatch } from 'firebase/firestore';
 import { createSchoolVenue } from '../src/services/seatingPolicy.js';
 
 const projectId = 'demo-mundopalabra-rules';
@@ -188,6 +188,15 @@ rulesTest('acepta un movimiento familiar solo si actualiza el cupo compartido', 
   assert.equal(family.data().lastLogId, 'log-familia');
 });
 
+rulesTest('acepta ingresos individuales y familiares en eventos antiguos sin horario', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), eventPath), { archived: false });
+  });
+  const db = operatorDb();
+  await assertSucceeds(writeMovement(db, 'log-evento-antiguo'));
+  await assertSucceeds(writeFamilyMovement(db, 'log-familia-evento-antiguo'));
+});
+
 rulesTest('permite archivar eventos anteriores sin abrir otras modificaciones ni dar permiso al operador', async () => {
   await environment.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), eventPath), {
@@ -211,6 +220,15 @@ rulesTest('el claim maestro permite administrar y el correo por sí solo no conc
   await assertSucceeds(getDoc(doc(master, `organizations/${organizationId}`)));
   await assertSucceeds(setDoc(doc(master, eventPath), { archived: true, updatedAt: new Date().toISOString() }, { merge: true }));
   await assertFails(getDoc(doc(emailOnly, `organizations/${organizationId}`)));
+});
+
+rulesTest('un operador puede consultar su lista de escuelas activas', async () => {
+  const db = operatorDb();
+  const organizations = collection(db, 'organizations');
+  const schools = await assertSucceeds(getDocs(query(organizations,
+    where('memberUids', 'array-contains', 'operator-user'), where('status', '==', 'active'))));
+  assert.deepEqual(schools.docs.map((school) => school.id), [organizationId]);
+  await assertFails(getDocs(query(organizations, where('status', '==', 'active'))));
 });
 
 rulesTest('una membresía deshabilitada no puede leer la escuela aunque conserve su UID', async () => {

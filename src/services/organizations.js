@@ -26,7 +26,7 @@ export function subscribeToOrganizations(userId, onUpdate, onError) {
     return () => {};
   }
   return onSnapshot(
-    query(collection(db, 'organizations'), where('memberUids', 'array-contains', userId)),
+    query(collection(db, 'organizations'), where('memberUids', 'array-contains', userId), where('status', '==', 'active')),
     (snapshot) => onUpdate(snapshot.docs.map((item) => normalizeOrganization({
       ...item.data(), id: item.id
     })).filter((organization) => organization.status === 'active')),

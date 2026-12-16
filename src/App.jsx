@@ -403,6 +403,12 @@ export default function App() {
   const handleScanResult = (decodedText) => {
     if (!eventAllowsAccess(event)) {
       sounds.playWarning();
+      if (event.maintenanceState) {
+        alert(event.maintenanceState === 'failed'
+          ? 'El evento está bloqueado por un mantenimiento incompleto. Contacta a un administrador.'
+          : 'El evento está en mantenimiento. Espera antes de registrar ingresos.');
+        return;
+      }
       const status = getEffectiveEventStatus(event);
       alert(`El evento está ${status === 'draft' ? 'en borrador o fuera de horario' : status === 'paused' ? 'pausado' : 'cerrado'}. No se pueden registrar movimientos.`);
       return;

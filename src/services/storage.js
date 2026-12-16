@@ -2243,6 +2243,7 @@ export async function resetEventData(organizationId, eventId) {
     operations.push((batch) => batch.set(eventAnalyticsDoc(db, organizationId, eventId, 'meta'), {
       version: LOG_ANALYTICS_VERSION,
       sourceLogCount: 0,
+      lastLogId: '',
       rebuiltAt: new Date().toISOString()
     }));
     familiesSnapshot.docs.forEach((familyDoc) => {

@@ -39,6 +39,7 @@ import {
   orderBy,
   runTransaction,
   getDoc,
+  getDocFromServer,
   getDocs,
   getDocsFromServer,
   getCountFromServer,
@@ -1086,6 +1087,77 @@ export async function deleteLogEntry(organizationId, eventId, log) {
   if (localChannel) {
     localChannel.postMessage({ type: 'LOGS_UPDATED', organizationId, eventId });
     localChannel.postMessage({ type: 'STUDENTS_UPDATED', organizationId, eventId });
+  }
+}
+
+/** Reinicia la asistencia de una credencial y elimina sus movimientos del evento. */
+export async function resetStudentAttendanceForEvent(organizationId, eventId, studentId, expectedFamilyId) {
+  const familyId = normalizeFamilyId(expectedFamilyId);
+  const { db, isConfigured } = initFirebase();
+  const matchesOwner = (log) => familyId
+    ? normalizeFamilyId(log.familyId) === familyId
+    : !log.familyId && (log.capacityOwnerId || log.studentId) === studentId;
+  const empty = rebuildAttendanceFromLogs([]);
+  if (isConfigured && db) {
+    const studentRef = eventStudentDoc(db, organizationId, eventId, studentId);
+    const ownerRef = familyId ? eventFamilyDoc(db, organizationId, eventId, familyId) : studentRef;
+    const logs = eventLogs(db, organizationId, eventId);
+    const logQueries = familyId
+      ? [query(logs, where('familyId', '==', familyId))]
+      : [query(logs, where('studentId', '==', studentId)), query(logs, where('capacityOwnerId', '==', studentId))];
+    const initial = (await getDocFromServer(ownerRef)).data();
+    if (!initial) throw new Error('No se encontró el registro de asistencia de esta credencial.');
+
+    const snapshots = await Promise.all(logQueries.map((reference) => getDocsFromServer(reference)));
+    const documents = new Map(snapshots.flatMap((snapshot) => snapshot.docs)
+      .filter((item) => matchesOwner(item.data())).map((item) => [item.id, item.ref]));
+    if (documents.size >= FIRESTORE_BATCH_LIMIT) throw new Error('Hay demasiados movimientos para reiniciarlos en una sola operación.');
+
+    await runTransaction(db, async (transaction) => {
+      const student = (await transaction.get(studentRef)).data();
+      const owner = familyId ? (await transaction.get(ownerRef)).data() : student;
+      if (!student || student.deleted || normalizeFamilyId(student.familyId) !== familyId) {
+        throw new Error('La ficha o su familia cambió. Abre Cupos nuevamente antes de reiniciar.');
+      }
+      if (!owner || ['enteredCount', 'insideCount', 'lastLogId', 'lastMovementAt']
+        .some((field) => owner[field] !== initial[field])) {
+        throw new Error('La asistencia cambió durante el reinicio. Revisa los nuevos movimientos e inténtalo nuevamente.');
+      }
+      transaction.update(ownerRef, attendanceUpdateFromReplay(empty));
+      documents.forEach((ref) => transaction.delete(ref));
+    });
+
+    try {
+      await ensureEventAnalytics(organizationId, eventId, { force: true });
+    } catch (error) {
+      console.warn('La asistencia se reinició, pero los agregados se actualizarán al volver a cargar el evento.', error);
+    }
+    return;
+  }
+
+  const studentsKey = storedStudentsKey(organizationId, eventId);
+  const students = JSON.parse(localStorage.getItem(studentsKey) || '[]');
+  const student = students.find((item) => item.id === studentId && !item.deleted);
+  if (!student || normalizeFamilyId(student.familyId) !== familyId) {
+    throw new Error('La ficha o su familia cambió. Abre Cupos nuevamente antes de reiniciar.');
+  }
+  const ownersKey = familyId ? storedFamiliesKey(organizationId, eventId) : studentsKey;
+  const owners = familyId ? JSON.parse(localStorage.getItem(ownersKey) || '[]') : students;
+  const ownerId = familyId || studentId;
+  if (!owners.some((owner) => owner.id === ownerId)) {
+    throw new Error('No se encontró el registro de asistencia de esta credencial.');
+  }
+  const logsKey = organizationKey(LOCAL_STORAGE_KEY_LOGS, organizationId) + eventId;
+  const logs = JSON.parse(localStorage.getItem(logsKey) || '[]');
+  localStorage.setItem(ownersKey, JSON.stringify(owners.map((owner) => owner.id === ownerId
+    ? applyReplayToLocal(owner, empty) : owner)));
+  localStorage.setItem(logsKey, JSON.stringify(logs.filter((log) => !matchesOwner(log))));
+  if (localChannel) {
+    for (const type of ['STUDENTS_UPDATED', 'LOGS_UPDATED']) {
+      const data = { type, organizationId, eventId };
+      localChannel.postMessage(data);
+      localChannel.dispatchEvent(new MessageEvent('message', { data }));
+    }
   }
 }
 

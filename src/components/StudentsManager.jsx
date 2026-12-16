@@ -62,6 +62,7 @@ export default function StudentsManager({
   students, 
   onSaveStudents,
   onSetStudentDisabled,
+  onResetStudentAttendance,
   onSaveCapacities,
   onSaveFamily,
   onDeleteStudents,
@@ -206,6 +207,25 @@ export default function StudentsManager({
     } catch (error) {
       console.error(error);
       alert(`No fue posible guardar el cambio: ${error.message}`);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleResetAttendance = async () => {
+    const student = editingStudent;
+    const scope = student.familyId
+      ? 'la familia de ' + student.name + ' (todos sus integrantes comparten el cupo)'
+      : student.name;
+    if (!window.confirm(`¿Reiniciar los ingresos de ${scope}? Se eliminarán sus movimientos en este evento. El cupo máximo se conserva.`)) return;
+    setIsSaving(true);
+    try {
+      await onResetStudentAttendance(student.id, student.familyId);
+      setEditingStudent(null);
+      showStatus('Los ingresos quedaron en cero.');
+    } catch (error) {
+      console.error(error);
+      alert(`No fue posible reiniciar los ingresos: ${error.message}`);
     } finally {
       setIsSaving(false);
     }
@@ -931,7 +951,13 @@ export default function StudentsManager({
                   Ya se registraron {getCapacityState(editingStudent).enteredCount} ingresos. Si reduces el cupo por debajo de esa cantidad, se conserva el historial y no queda saldo para nuevos ingresos.
                 </p>
               </div>
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-wrap justify-end gap-2">
+                {getCapacityState(editingStudent).enteredCount > 0 && (
+                  <button type="button" onClick={handleResetAttendance} disabled={isSaving}
+                    className="mr-auto rounded-xl bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800 hover:bg-rose-100 disabled:opacity-50">
+                    Reiniciar ingresos
+                  </button>
+                )}
                 <button type="button" onClick={() => setEditingStudent(null)} className="rounded-xl px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100">Cancelar</button>
                 <button type="submit" disabled={isSaving} className="rounded-xl bg-sky-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-sky-500 disabled:cursor-wait disabled:opacity-60">
                   {isSaving ? 'Guardando…' : 'Guardar cupos'}

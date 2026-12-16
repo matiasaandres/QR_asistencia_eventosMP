@@ -1881,6 +1881,32 @@ export async function separateFamilyMember(organizationId, eventId, familyId, st
   return newFamilyId;
 }
 
+/** Cambia la habilitación de una ficha del evento. */
+export async function setEventStudentDisabled(organizationId, eventId, studentId, disabled) {
+  const { db, isConfigured } = initFirebase();
+  if (isConfigured && db) {
+    const ref = eventStudentDoc(db, organizationId, eventId, studentId);
+    await runTransaction(db, async (transaction) => {
+      const student = await transaction.get(ref);
+      if (!student.exists() || student.data().deleted === true) throw new Error('El alumno ya no figura en este evento.');
+      transaction.update(ref, { disabled });
+    });
+    return;
+  }
+
+  const key = storedStudentsKey(organizationId, eventId);
+  const students = JSON.parse(localStorage.getItem(key) || '[]');
+  const student = students.find((item) => item.id === studentId && item.deleted !== true);
+  if (!student) throw new Error('El alumno ya no figura en este evento.');
+  student.disabled = disabled;
+  localStorage.setItem(key, JSON.stringify(students));
+  if (localChannel) {
+    const data = { type: 'STUDENTS_UPDATED', organizationId, eventId };
+    localChannel.postMessage(data);
+    localChannel.dispatchEvent(new MessageEvent('message', { data }));
+  }
+}
+
 /** Guarda una nómina y sincroniza sus registros familiares.
  * @param {string} organizationId Organización.
  * @param {string} eventId Evento.

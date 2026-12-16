@@ -60,7 +60,8 @@ const getRosterStatus = (capacity) => {
 export default function StudentsManager({
   organizationId,
   students, 
-  onSaveStudents, 
+  onSaveStudents,
+  onSetStudentDisabled,
   onSaveCapacities,
   onSaveFamily,
   onDeleteStudents,
@@ -218,14 +219,16 @@ export default function StudentsManager({
     const willDisable = student.disabled !== true;
     if (willDisable && !window.confirm(`¿Deshabilitar a ${student.name}? Su QR dejará de permitir ingresos.`)) return;
 
-    await persistStudents(
-      students.map((current) => (
-        current.id === student.id ? { ...current, disabled: willDisable } : current
-      )),
-      willDisable
-        ? `${student.name} fue deshabilitado.`
-        : `${student.name} fue reactivado.`
-    );
+    setIsSaving(true);
+    try {
+      await onSetStudentDisabled(student.id, willDisable);
+      showStatus(willDisable ? `${student.name} fue deshabilitado.` : `${student.name} fue reactivado.`);
+    } catch (error) {
+      console.error(error);
+      alert(`No fue posible cambiar el estado del alumno: ${error.message}`);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   /** Elimina estudiantes de la nómina y comunica el resultado.

@@ -1,4 +1,5 @@
 import { ensureRequiredDoors, normalizeCapacityValue, resetStudentAttendance } from './checkinPolicy.js';
+import { normalizeCourseKey } from './coursePolicy.js';
 import { normalizeAccessRegistry } from './accessRegistry.js';
 
 /**
@@ -143,6 +144,6 @@ export function prepareStudentsForEvent(students = []) {
  */
 export function selectStudentsForCourses(students = [], selectedCourses = []) {
   if (!Array.isArray(selectedCourses) || selectedCourses.length === 0) return [];
-  const allowed = new Set(selectedCourses.map((course) => String(course || 'Sin curso')));
-  return students.filter((student) => allowed.has(String(student?.course || 'Sin curso')));
+  const allowed = new Set(selectedCourses.map(normalizeCourseKey));
+  return students.filter((student) => allowed.has(normalizeCourseKey(student?.course || 'Sin curso')));
 }

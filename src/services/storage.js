@@ -40,6 +40,7 @@ import {
   runTransaction,
   getDoc,
   getDocs,
+  getDocsFromServer,
   getCountFromServer,
   writeBatch,
   deleteField,
@@ -456,18 +457,21 @@ export async function updateEventDoors(organizationId, eventId, doors, { renamed
 /** Crea un evento y opcionalmente copia estudiantes y familias.
  * @param {string} organizationId Organización.
  * @param {object} eventData Datos base del evento.
- * @param {{copyStudents?: boolean, sourceStudents?: Array<object>, selectedCourses?: Array<string>}} options Opciones de copia.
+ * @param {{copyStudents?: boolean, sourceStudents?: Array<object>, selectedCourses?: Array<string>, sourceIsDirectory?: boolean}} options Opciones de copia.
  * @returns {Promise<object>} Evento creado.
  */
-export async function createEvent(organizationId, eventData, { copyStudents = false, sourceStudents = [], selectedCourses } = {}) {
+export async function createEvent(organizationId, eventData, { copyStudents = false, sourceStudents = [], selectedCourses, sourceIsDirectory = false } = {}) {
   const now = new Date();
   const id = createEventId(eventData?.name, eventData?.date, now.getTime());
   const selectedStudents = Array.isArray(selectedCourses)
     ? selectStudentsForCourses(sourceStudents, selectedCourses)
     : sourceStudents;
-  const students = copyStudents ? prepareStudentsForEvent(selectedStudents) : [];
+  const roster = sourceIsDirectory
+    ? selectedStudents.map((student) => ({ ...student, maxCapacity: Number(eventData?.defaultCapacity) || 4 }))
+    : selectedStudents;
+  const students = copyStudents ? prepareStudentsForEvent(roster) : [];
   const updatedAt = now.toISOString();
-  const profiles = students.map((student) => createStudentProfile(student, updatedAt));
+  const profiles = sourceIsDirectory ? [] : students.map((student) => createStudentProfile(student, updatedAt));
   const enrollments = students.map((student) => createEventEnrollment(student, Number(eventData?.defaultCapacity) || 4));
   const families = deriveFamilyRecords(students);
   const newEvent = normalizeEvent({
@@ -506,6 +510,76 @@ export async function createEvent(organizationId, eventData, { copyStudents = fa
     localChannel.postMessage({ type: 'LOGS_UPDATED', organizationId, eventId: id });
   }
   return saveCurrentEvent(organizationId, newEvent);
+}
+
+function localSchoolRoster(organizationId) {
+  const profiles = new Map();
+  for (const event of getLocalEvents(organizationId)) {
+    const students = JSON.parse(localStorage.getItem(storedStudentsKey(organizationId, event.id)) || '[]');
+    for (const student of students) {
+      if (student.id && !student.deleted && !profiles.has(student.id)) {
+        profiles.set(student.id, createStudentProfile(student));
+      }
+    }
+  }
+  return [...profiles.values()];
+}
+
+export function subscribeToSchoolRoster(organizationId, onUpdate, onError) {
+  const { db, isConfigured } = initFirebase();
+  if (isConfigured && db) {
+    return onSnapshot(studentDirectory(db, organizationId), (snapshot) => {
+      onUpdate(snapshot.docs.map((item) => ({ ...item.data(), id: item.id })));
+    }, onError);
+  }
+  onUpdate(localSchoolRoster(organizationId));
+  return () => {};
+}
+
+export async function addCoursesToEvent(organizationId, eventId, selectedCourses) {
+  const { db, isConfigured } = initFirebase();
+  if (isConfigured && db) {
+    const directory = await getDocsFromServer(studentDirectory(db, organizationId));
+    const profiles = directory.docs.map((item) => ({ ...item.data(), id: item.id }));
+    const selected = selectStudentsForCourses(profiles, selectedCourses);
+    let added = 0;
+    for (let start = 0; start < selected.length; start += FIRESTORE_BATCH_LIMIT) {
+      const batch = selected.slice(start, start + FIRESTORE_BATCH_LIMIT);
+      added += await runTransaction(db, async (transaction) => {
+        const event = await transaction.get(eventDoc(db, organizationId, eventId));
+        if (!event.exists() || event.data().archived || event.data().maintenanceState === 'running') {
+          throw new Error('El evento no está disponible para incorporar alumnos.');
+        }
+        const refs = batch.map((student) => eventStudentDoc(db, organizationId, eventId, student.id));
+        const snapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
+        let created = 0;
+        snapshots.forEach((snapshot, index) => {
+          if (snapshot.exists()) return;
+          const enrollment = createEventEnrollment({ id: batch[index].id }, event.data().defaultCapacity);
+          transaction.set(refs[index], enrollment);
+          created += 1;
+        });
+        return created;
+      });
+    }
+    return added;
+  }
+
+  const event = getLocalEvents(organizationId).find((item) => item.id === eventId && !item.archived);
+  if (!event) throw new Error('El evento no está disponible para incorporar alumnos.');
+  const key = storedStudentsKey(organizationId, eventId);
+  const current = JSON.parse(localStorage.getItem(key) || '[]');
+  const enrolled = new Set(current.map((student) => student.id));
+  const additions = selectStudentsForCourses(localSchoolRoster(organizationId), selectedCourses)
+    .filter((student) => !enrolled.has(student.id))
+    .map((student) => hydrateEventStudent(createEventEnrollment({ id: student.id }, event.defaultCapacity), student));
+  localStorage.setItem(key, JSON.stringify([...current, ...additions]));
+  if (localChannel) {
+    const data = { type: 'STUDENTS_UPDATED', organizationId, eventId };
+    localChannel.postMessage(data);
+    localChannel.dispatchEvent(new MessageEvent('message', { data }));
+  }
+  return additions.length;
 }
 
 /** Archiva o desarchiva un evento.
@@ -1174,7 +1248,14 @@ export async function registerCheckIn({
         throw new Error("Estudiante no encontrado en la base de datos.");
       }
 
-      const currentData = studentSnap.data();
+      const enrollment = studentSnap.data();
+      const profile = !enrollment.name || !enrollment.course
+        ? (await transaction.get(studentDirectoryDoc(db, organizationId, enrollment.studentId || studentId))).data()
+        : null;
+      const currentData = hydrateEventStudent(enrollment, profile, studentId);
+      if (!currentData.name || !currentData.course) {
+        throw new Error('No se encontró la ficha maestra del alumno.');
+      }
       const familyId = normalizeFamilyId(currentData.familyId);
       const legacyOwnerId = getCapacityOwnerId({ ...currentData, id: studentId });
       const capacityRef = familyId

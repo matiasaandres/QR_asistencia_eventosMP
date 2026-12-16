@@ -23,7 +23,7 @@ test('permite incorporar la nómina por cursos seleccionados', () => {
   const selected = selectStudentsForCourses([
     { id: '1', course: '1° A' },
     { id: '2', course: '2° A' },
-    { id: '3', course: '1° A' },
+    { id: '3', course: ' 1º A ' },
     { id: '4' }
   ], ['1° A', 'Sin curso']);
   assert.deepEqual(selected.map((student) => student.id), ['1', '3', '4']);

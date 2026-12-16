@@ -44,7 +44,7 @@ import { getCapacityState } from './services/checkinPolicy';
 import { eventAllowsAccess, getEffectiveEventStatus } from './services/eventPolicy';
 import {
   getCurrentEvent, saveCurrentEvent, subscribeToEvents, createEvent, updateEvent, updateEventDoors,
-  archiveEvent, getCurrentDoor, setCurrentDoor, subscribeToStudents, subscribeToLogs,
+  archiveEvent, addCoursesToEvent, getCurrentDoor, setCurrentDoor, subscribeToStudents, subscribeToLogs,
   deleteLogEntry, registerCheckIn, saveStudentsList, saveStudentCapacities, saveStudentFamily, deleteStudents,
   resetEventData, migrateLegacyFamilies, migrateStudentDirectory, subscribeToDoorSessions, registerDoorPresence,
   mergeFamilies, separateFamilyMember, subscribeToFamilyHistory, fetchAllLogs, fetchLogPage, pruneStaleDoorSessions,
@@ -368,14 +368,15 @@ export default function App() {
   /** Crea un evento y prepara su vista de asistencia.
    * @param {object} eventData Datos del evento.
    * @param {boolean} copyRoster Indica si se copia la nómina.
-   * @param {Array<string>} selectedCourses Cursos que se copiarán.
+   * @param {Array<string>} selectedCourses Cursos que se incorporarán.
+   * @param {Array<object>} schoolRoster Fichas maestras disponibles.
    * @returns {Promise<object>} Evento creado.
    */
-  const handleCreateEvent = async (eventData, copyRoster, selectedCourses) => {
+  const handleCreateEvent = async (eventData, copyRoster, selectedCourses, schoolRoster) => {
     const created = await createEvent(organization.id, {
       ...eventData,
       institution: organization.name
-    }, { copyStudents: copyRoster, sourceStudents: students, selectedCourses });
+    }, { copyStudents: copyRoster, sourceStudents: schoolRoster, selectedCourses, sourceIsDirectory: true });
     setEvent(created);
     setStudents([]);
     setLogs([]);
@@ -490,7 +491,7 @@ export default function App() {
         {activeTab === 'families' && canManage && <FamiliesCenter students={students} history={familyHistory} onMerge={(ids) => mergeFamilies(organization.id, event.id, ids, students)} onSplit={(familyId, studentId) => separateFamilyMember(organization.id, event.id, familyId, studentId, students)} />}
         {activeTab === 'seating' && canManage && seatPlan && <SeatingManager organization={organization} event={event} students={students} venues={venues} seatPlan={seatPlan} onSaveVenue={async (venue) => { const saved = await saveVenue(organization.id, venue); setVenues((current) => [...current.filter((item) => item.id !== saved.id), saved]); return saved; }} onSavePlan={async (plan) => { const saved = await saveSeatPlan(organization.id, event.id, plan); setSeatPlan(saved); return saved; }} onFindVenueUsage={(venueId) => findVenueUsage(organization.id, venueId, events.map((item) => item.id))} onDeleteVenue={async (venueId) => { await deleteVenue(organization.id, venueId, events.map((item) => item.id)); setVenues((current) => current.filter((item) => item.id !== venueId)); }} />}
         {activeTab === 'students' && canManage && <StudentsManager organizationId={organization.id} students={students} onSaveStudents={(updated) => saveStudentsList(organization.id, event.id, updated)} onSaveCapacities={(updates) => saveStudentCapacities(organization.id, event.id, updates)} onSaveFamily={(studentId, familyId, visibleStudents = students) => saveStudentFamily(organization.id, event.id, studentId, familyId, visibleStudents)} onDeleteStudents={(ids) => deleteStudents(organization.id, event.id, ids)} onOpenCardPrinter={(student) => { setPrintStudent(student); setShowPrinter(true); }} onIssueGuardianCode={guardianPortalEnabled ? (studentId) => issueGuardianCode(organization.id, event.id, studentId) : undefined} onSelectStudent={setCheckinStudent} />}
-        {activeTab === 'events' && canManage && <EventsManager events={events} currentEvent={event} students={students} onSelectEvent={handleEventChange} onCreateEvent={handleCreateEvent} onUpdateEvent={handleSaveEvent} onArchiveEvent={handleArchiveEvent} />}
+        {activeTab === 'events' && canManage && <EventsManager organizationId={organization.id} events={events} currentEvent={event} students={students} onSelectEvent={handleEventChange} onCreateEvent={handleCreateEvent} onAddCourses={(eventId, courses) => addCoursesToEvent(organization.id, eventId, courses)} onUpdateEvent={handleSaveEvent} onArchiveEvent={handleArchiveEvent} />}
         {activeTab === 'members' && canManage && <MembersManager organization={organization} currentUserId={authUser.uid} />}
         {activeTab === 'history' && <HistoryLog logs={logs} event={event} students={students} organization={organization} hasMore={hasMoreLogs} loadingMore={loadingMoreLogs} onLoadMore={handleLoadMoreLogs} onFetchAllLogs={handleFetchAllLogs} onDeleteLog={canManage ? (log) => deleteLogEntry(organization.id, event.id, log) : undefined} />}
       </main>

@@ -14,6 +14,8 @@ import {
   Plus,
   Users
 } from 'lucide-react';
+import { getCourseOptions, normalizeCourseKey } from '../services/coursePolicy.js';
+import { subscribeToSchoolRoster } from '../services/storage.js';
 
 /** Formatea la fecha visible de un evento.
  * @param {string|Date} value Fecha del evento.
@@ -32,11 +34,13 @@ function formatEventDate(value) {
  * @returns {JSX.Element} Administrador de eventos.
  */
 export default function EventsManager({
+  organizationId,
   events,
   currentEvent,
   students,
   onSelectEvent,
   onCreateEvent,
+  onAddCourses,
   onUpdateEvent,
   onArchiveEvent
 }) {
@@ -51,28 +55,73 @@ export default function EventsManager({
   const [isSaving, setIsSaving] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [message, setMessage] = useState('');
+  const [schoolRoster, setSchoolRoster] = useState([]);
+  const [rosterLoading, setRosterLoading] = useState(true);
+  const [rosterError, setRosterError] = useState('');
+  const [coursesToAdd, setCoursesToAdd] = useState([]);
+  const [isAdding, setIsAdding] = useState(false);
+  const [addError, setAddError] = useState('');
 
   const visibleEvents = useMemo(
     () => events.filter((event) => showArchived || !event.archived),
     [events, showArchived]
   );
+  useEffect(() => {
+    setRosterLoading(true);
+    setRosterError('');
+    setSelectedCourses([]);
+    return subscribeToSchoolRoster(organizationId, (profiles) => {
+      setSchoolRoster(profiles);
+      setRosterLoading(false);
+    }, () => {
+      setRosterError('No fue posible cargar la nómina de la escuela.');
+      setRosterLoading(false);
+    });
+  }, [organizationId]);
+
+  useEffect(() => {
+    setCoursesToAdd([]);
+    setAddError('');
+  }, [currentEvent?.id]);
+
   const courseOptions = useMemo(() => {
     const counts = new Map();
-    students.filter((student) => student?.deleted !== true).forEach((student) => {
-      const course = String(student.course || 'Sin curso');
-      counts.set(course, (counts.get(course) || 0) + 1);
+    const enrolledIds = new Set(students.map((student) => student.id));
+    const courseNames = getCourseOptions(schoolRoster.map((student) => student.course || 'Sin curso'));
+    schoolRoster.forEach((student) => {
+      const key = normalizeCourseKey(student.course || 'Sin curso');
+      const count = counts.get(key) || { count: 0, available: 0 };
+      count.count += 1;
+      if (!enrolledIds.has(student.id)) count.available += 1;
+      counts.set(key, count);
     });
-    return [...counts].map(([name, count]) => ({ name, count }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true }));
-  }, [students]);
-  const courseKey = courseOptions.map((course) => `${course.name}:${course.count}`).join('|');
+    return courseNames.map((name) => ({ name, ...counts.get(normalizeCourseKey(name)) }));
+  }, [schoolRoster, students]);
   const selectedStudentCount = courseOptions.reduce((total, course) => (
     selectedCourses.includes(course.name) ? total + course.count : total
   ), 0);
+  const coursesAvailable = courseOptions.filter((course) => course.available > 0);
+  const coursesToSubmit = coursesAvailable.filter((course) => coursesToAdd.includes(course.name));
+  const rosterStatus = rosterLoading ? 'Cargando nómina de la escuela…' : rosterError;
 
-  useEffect(() => {
-    setSelectedCourses(courseOptions.map((course) => course.name));
-  }, [courseKey]);
+  const handleAddCourses = async (submitEvent) => {
+    submitEvent.preventDefault();
+    if (!coursesToSubmit.length || isAdding) return;
+    setIsAdding(true);
+    setAddError('');
+    setMessage('');
+    try {
+      const added = await onAddCourses(currentEvent.id, coursesToSubmit.map((course) => course.name));
+      setCoursesToAdd([]);
+      setMessage(added === 1 ? 'Se incorporó 1 alumno al evento.' : added
+        ? 'Se incorporaron ' + added + ' alumnos al evento.'
+        : 'Los alumnos de esos cursos ya figuran en el evento.');
+    } catch (error) {
+      setAddError('No fue posible completar la incorporación. ' + error.message);
+    } finally {
+      setIsAdding(false);
+    }
+  };
 
   /** Valida y crea un evento desde el formulario.
    * @param {SubmitEvent} submitEvent Evento de envío del formulario.
@@ -81,7 +130,7 @@ export default function EventsManager({
   const handleCreate = async (submitEvent) => {
     submitEvent.preventDefault();
     if (!name.trim()) return;
-    if (copyRoster && selectedCourses.length === 0) {
+    if (copyRoster && !selectedStudentCount) {
       alert('Selecciona al menos un curso para incorporar su nómina al evento.');
       return;
     }
@@ -101,7 +150,7 @@ export default function EventsManager({
         startsAt: startsAt ? new Date(startsAt).toISOString() : '',
         endsAt: endsAt ? new Date(endsAt).toISOString() : '',
         doors: currentEvent?.doors || ['Acceso Principal']
-      }, copyRoster, selectedCourses);
+      }, copyRoster, selectedCourses, schoolRoster);
       setName('');
       setMessage(`Evento “${created.name}” creado y seleccionado.`);
     } catch (error) {
@@ -140,6 +189,34 @@ export default function EventsManager({
         </div>
       )}
 
+      {currentEvent && !currentEvent.archived && (
+        <form onSubmit={handleAddCourses} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="font-extrabold text-slate-950">Agregar cursos a {currentEvent.name}</h2>
+          <p className="mt-1 text-sm text-slate-600">Selecciona los cursos de la escuela que quieres incorporar al evento.</p>
+          {rosterStatus ? <p className="mt-3 text-sm text-slate-600">{rosterStatus}</p> : coursesAvailable.length ? (
+            <>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {coursesAvailable.map(({ name: courseName, available }) => (
+                  <label key={courseName} className="flex items-center gap-2 rounded-xl border border-slate-200 p-3 text-sm">
+                    <input type="checkbox" checked={coursesToAdd.includes(courseName)} disabled={isAdding}
+                      onChange={(change) => {
+                        const checked = change.target.checked;
+                        setCoursesToAdd((current) => checked ? [...current, courseName] : current.filter((name) => name !== courseName));
+                      }} />
+                    <span className="font-bold">{courseName}</span>
+                    <span className="ml-auto text-xs text-slate-600">{available} por incorporar</span>
+                  </label>
+                ))}
+              </div>
+              <button type="submit" disabled={isAdding || !coursesToSubmit.length} className="mt-3 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-sky-500 disabled:opacity-50">
+                {isAdding ? 'Incorporando…' : 'Agregar cursos seleccionados'}
+              </button>
+            </>
+          ) : <p className="mt-3 text-sm text-slate-600">No hay alumnos pendientes de incorporar desde la nómina de la escuela.</p>}
+          {addError && <p role="alert" className="mt-2 text-sm text-rose-700">{addError}</p>}
+        </form>
+      )}
+
       <form onSubmit={handleCreate} className="rounded-2xl border border-sky-200 bg-sky-50 p-5 shadow-sm">
         <div className="flex items-center gap-2 text-sky-950">
           <Plus className="h-5 w-5" />
@@ -165,19 +242,19 @@ export default function EventsManager({
         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-slate-700">
             <input type="checkbox" checked={copyRoster} onChange={(event) => setCopyRoster(event.target.checked)} className="mt-0.5 h-4 w-4 rounded border-sky-300 text-sky-600" />
-            <span><strong>Incorporar alumnos desde la nómina actual</strong><br />El evento enlazará sus fichas maestras sin duplicar nombre, RUT ni curso; la asistencia comenzará en cero.</span>
+            <span><strong>Incorporar cursos de la escuela</strong><br />El evento enlazará sus fichas maestras sin duplicar nombre, RUT ni curso; la asistencia comenzará en cero.</span>
           </label>
-          <button disabled={isSaving} className="inline-flex items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-sky-500 disabled:opacity-60">
+          <button disabled={isSaving || (copyRoster && Boolean(rosterStatus))} className="inline-flex items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-extrabold text-white hover:bg-sky-500 disabled:opacity-60">
             <Plus className="h-4 w-4" /> {isSaving ? 'Creando…' : 'Crear y seleccionar'}
           </button>
         </div>
         {copyRoster && (
           <div className="mt-4 rounded-2xl border border-sky-200 bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2"><ListChecks className="h-4 w-4 text-sky-700" /><div><h3 className="text-xs font-extrabold text-slate-900">Cursos que se incorporarán</h3><p className="text-[11px] text-slate-500">{selectedStudentCount} de {students.length} alumnos seleccionados</p></div></div>
+              <div className="flex items-center gap-2"><ListChecks className="h-4 w-4 text-sky-700" /><div><h3 className="text-xs font-extrabold text-slate-900">Cursos que se incorporarán</h3><p className="text-[11px] text-slate-500">{selectedStudentCount} de {schoolRoster.length} alumnos seleccionados</p></div></div>
               <div className="flex gap-2"><button type="button" onClick={() => setSelectedCourses(courseOptions.map((course) => course.name))} className="rounded-lg bg-sky-50 px-2.5 py-1.5 text-[11px] font-bold text-sky-700">Todos</button><button type="button" onClick={() => setSelectedCourses([])} className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px] font-bold text-slate-600">Ninguno</button></div>
             </div>
-            {courseOptions.length > 0 ? <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{courseOptions.map((course) => <label key={course.name} className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2.5 transition ${selectedCourses.includes(course.name) ? 'border-sky-300 bg-sky-50' : 'border-slate-200 bg-slate-50'}`}><span className="flex min-w-0 items-center gap-2"><input type="checkbox" checked={selectedCourses.includes(course.name)} onChange={(event) => setSelectedCourses((current) => event.target.checked ? [...current, course.name] : current.filter((name) => name !== course.name))} className="h-4 w-4 rounded border-sky-300 text-sky-600" /><span className="truncate text-xs font-bold text-slate-700">{course.name}</span></span><span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-extrabold text-slate-500">{course.count}</span></label>)}</div> : <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-800">El evento actual no tiene alumnos para copiar.</p>}
+            {courseOptions.length > 0 ? <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{courseOptions.map((course) => <label key={course.name} className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2.5 transition ${selectedCourses.includes(course.name) ? 'border-sky-300 bg-sky-50' : 'border-slate-200 bg-slate-50'}`}><span className="flex min-w-0 items-center gap-2"><input type="checkbox" checked={selectedCourses.includes(course.name)} onChange={(event) => setSelectedCourses((current) => event.target.checked ? [...current, course.name] : current.filter((name) => name !== course.name))} className="h-4 w-4 rounded border-sky-300 text-sky-600" /><span className="truncate text-xs font-bold text-slate-700">{course.name}</span></span><span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-extrabold text-slate-500">{course.count}</span></label>)}</div> : <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-800">{rosterStatus || 'La nómina de la escuela todavía no tiene alumnos.'}</p>}
           </div>
         )}
       </form>

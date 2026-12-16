@@ -94,6 +94,10 @@ const cleanId = (value, fallback = 'item') => String(value || fallback)
   .replace(/^-|-$/g, '')
   .slice(0, 60) || fallback;
 
+export function formatSeatNumber(number) {
+  return String(number).padStart(2, '0');
+}
+
 /** Crea una sección de asientos a partir de filas y columnas.
  * @param {object} input Definición de piso, sección y dimensiones.
  * @returns {object} Sección con sus asientos.
@@ -102,7 +106,7 @@ function createSection({ floorId, floorCode, id, code, name, rows, seatsPerRow }
   const sectionId = `${floorId}-${id}`;
   const seats = rows.flatMap((row) => Array.from({ length: seatsPerRow }, (_, index) => {
     const number = index + 1;
-    const label = `${floorCode}-${code}-${row}-${String(number).padStart(2, '0')}`;
+    const label = `${floorCode}-${code}-${row}-${formatSeatNumber(number)}`;
     return {
       id: cleanId(label),
       label,

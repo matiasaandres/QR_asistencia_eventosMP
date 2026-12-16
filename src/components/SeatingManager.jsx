@@ -16,6 +16,7 @@ import {
   createEmptySeatPlan,
   createSchoolVenue,
   CHAIR_POSITIONS,
+  formatSeatNumber,
   getAllSeats,
   getEvenAisleBreaks,
   moveVenueElement,
@@ -58,10 +59,11 @@ function SeatButton({ seat, assignment, selected, onToggle, onDragStart, onDragE
         if (!handledMouseDown.current || event.detail === 0) onToggle(seat.id);
         handledMouseDown.current = false;
       }}
-      className={`pointer-events-auto relative flex select-none items-center justify-center rounded-t-lg rounded-b-sm border-2 text-[8px] font-black transition-transform hover:-translate-y-0.5 ${selected ? 'z-10 border-slate-950 ring-2 ring-sky-300' : 'border-slate-400/70'}`}
-      style={{ width: size, height: size + 4, touchAction: 'none', backgroundColor: background, color: assignment ? '#ffffff' : '#475569' }}
+      className={`pointer-events-auto relative flex select-none flex-col items-center justify-center rounded-t-lg rounded-b-sm border-2 font-black tabular-nums leading-none transition-transform hover:-translate-y-0.5 ${selected ? 'z-10 border-slate-950 ring-2 ring-sky-300' : 'border-slate-400/70'}`}
+      style={{ width: size, height: size + 4, fontSize: size >= 26 ? 10 : 9, touchAction: 'none', backgroundColor: background, color: assignment ? '#ffffff' : '#475569' }}
     >
-      {seat.number}
+      <span aria-hidden="true">{seat.row}</span>
+      <span aria-hidden="true">{formatSeatNumber(seat.number)}</span>
       {assignment?.ownerId && <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border border-white bg-slate-950" />}
     </button>
   );
@@ -779,6 +781,7 @@ export default function SeatingManager({ organization, event, students, venues, 
               </div>
             </div>}
             <div className="mt-4 flex flex-wrap gap-4 text-[11px] font-bold text-slate-600"><span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-slate-200" />Disponible</span><span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-sky-600" />Curso asignado</span><span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-slate-950" />Punto: familia/alumno asignado</span></div>
+            <p className="mt-2 text-xs text-slate-600">Cada silla muestra la fila arriba y el número abajo. En la etiqueta PDF, ambos aparecen al final del código.</p>
           </section>
         </div>
       </>}

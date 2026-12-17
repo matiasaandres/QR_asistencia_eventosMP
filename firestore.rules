@@ -34,17 +34,18 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/organizations/$(organizationId)/members/$(request.auth.uid)).data.status == 'active');
       }
 
-      function roleIs(role) {
-        return isMember()
-          && get(/databases/$(database)/documents/organizations/$(organizationId)/members/$(request.auth.uid)).data.role == role;
+      function hasActiveRole(roles) {
+        let membership = /databases/$(database)/documents/organizations/$(organizationId)/members/$(request.auth.uid);
+        let member = get(membership).data;
+        return organizationActive() && member.status == 'active' && member.role in roles;
       }
 
       function isAdmin() {
-        return platformAdmin() || roleIs('admin');
+        return platformAdmin() || (signedIn() && hasActiveRole(['admin']));
       }
 
       function canOperate() {
-        return isAdmin() || roleIs('operator');
+        return platformAdmin() || (signedIn() && hasActiveRole(['admin', 'operator']));
       }
 
       function validOrganization(data) {
@@ -510,10 +511,10 @@ service cloud.firestore {
           allow create: if isAdmin() && validStudentCounters(request.resource.data)
             && 'insideCount' in request.resource.data && withinAdmissionLimit(request.resource.data);
           allow update: if (
-            (isAdmin()
+            (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['disabled'])
               && !resource.data.get('deleted', false)
               && request.resource.data.disabled is bool
-              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['disabled']))
+              && isAdmin())
             || (validOperatorStudentMovement() && preservesAdmissionLimit())
             || (isAdmin()
               && request.resource.data.diff(resource.data).affectedKeys()
